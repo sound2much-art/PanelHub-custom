@@ -42,14 +42,17 @@ struct ResolveAction {
                                     (3, "Enable/Disable All Nodes"), (4, "Enable/Disable Node"), (5, "Delete Node"),
                                     (6, "Grab Still"), (7, "Play Still"), (8, "Unmix"),
                                     (9, "Prev Node"), (10, "Next Node"), (11, "Base Mem")]
-        var out = tk.map { ResolveAction(name: $0.1, panel: "tk", number: $0.0, page: nil, movement: false) }
-            + mf.map { ResolveAction(name: $0.1, panel: "mf", number: $0.0, page: nil, movement: false) }
-            + mfB.map { ResolveAction(name: $0.1, panel: "mf", number: $0.0, page: [1], movement: false) }
-            + [("Lift", 0), ("Gamma", 3), ("Gain", 6)].flatMap { name, n in [
-                ResolveAction(name: "\(name) wheel left/right", panel: "tk", number: n, page: nil, movement: true),
-                ResolveAction(name: "\(name) wheel up/down", panel: "tk", number: n + 1, page: nil, movement: true),
-                ResolveAction(name: "\(name) ring", panel: "tk", number: n + 2, page: nil, movement: true)] }
-            + [ResolveAction(name: "Transport wheel", panel: "mf", number: 2, page: nil, movement: true)]
+        // Custom build: built in steps, Swift 6.2.4 (Xcode 26.3) can't type-check it as one expression in reasonable time.
+        var out: [ResolveAction] = tk.map { ResolveAction(name: $0.1, panel: "tk", number: $0.0, page: nil, movement: false) }
+        out += mf.map { ResolveAction(name: $0.1, panel: "mf", number: $0.0, page: nil, movement: false) }
+        out += mfB.map { ResolveAction(name: $0.1, panel: "mf", number: $0.0, page: [1], movement: false) }
+        let wheels: [(String, Int)] = [("Lift", 0), ("Gamma", 3), ("Gain", 6)]
+        for (name, n) in wheels {
+            out.append(ResolveAction(name: "\(name) wheel left/right", panel: "tk", number: n, page: nil, movement: true))
+            out.append(ResolveAction(name: "\(name) wheel up/down", panel: "tk", number: n + 1, page: nil, movement: true))
+            out.append(ResolveAction(name: "\(name) ring", panel: "tk", number: n + 2, page: nil, movement: true))
+        }
+        out.append(ResolveAction(name: "Transport wheel", panel: "mf", number: 2, page: nil, movement: true))
         guard let pages = catalog?.pages else { return out }
         for p in pages {
             out.append(ResolveAction(name: "Open page · \(p.name)", panel: "bt", number: nil, page: p.path, movement: false))
