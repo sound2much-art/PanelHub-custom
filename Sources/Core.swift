@@ -543,6 +543,86 @@ struct Mapper {
     /// The bank the last bank button went to (App shows it and turns Mapping to it).
     var lastBank: Int?
 
+    // MARK: Custom build: mouse
+    /// Mouse moves, clicks and scrolls from the last handle() calls; the caller sends and clears them.
+    var mouseActions: [MouseAction] = []
+    /// Held-modifier buttons that are on: panel button -> modifier bits.
+    private(set) var heldModifiers: [Int: UInt] = [:]
+    /// Every modifier the panel holds now (App keeps the Mac's modifier keys in step with it).
+    var modifierFlags: UInt { heldModifiers.values.reduce(0, |) }
+    /// Wheels that are the mouse pointer now: wheel -> the button's assignment (speed, curve, scroll).
+    private(set) var pointer: [Int: Assignment] = [:]
+    /// Click buttons held now: panel button -> mouse button.
+    private(set) var mouseDown: [Int: Int] = [:]
+    private var scrollRemainder: [Int: Double] = [:]
+    /// Points per ball count at pointer speed 1, pixels per ring count at scroll speed 1 (~300 counts a turn).
+    /// First guesses: tuned by feel with the sliders.
+    static let pointerPoints = 1.5, scrollPixels = 4.0, pointerAccelerationDefault = 0.5
+    /// The wheel a new "Mouse pointer" button takes: the right ball (Gain).
+    static let pointerWheelDefault = 2
+
+    /// The wheel a ball axis or ring belongs to.
+    static func wheel(_ c: Control) -> Int? {
+        switch c {
+        case .ballX(let w), .ballY(let w), .ring(let w): return w
+        case .knob: return nil
+        }
+    }
+    /// Whether a wheel is the mouse pointer now (its ball and ring send nothing to the app).
+    func isPointer(_ c: Control) -> Bool { Self.wheel(c).map { pointer[$0] != nil } ?? false }
+
+    /// Let go of every mouse button and modifier and turn the pointer off, without sending anything
+    /// (App releases the Mac's side with MouseSender.releaseAll): the panel went away, pause, sleep.
+    mutating func releaseMouse() {
+        mouseDown = [:]; heldModifiers = [:]; pointer = [:]; scrollRemainder = [:]
+        for (i, a) in held where [.click, .modifier, .pointer].contains(a.type) { held[i] = nil }
+    }
+
+    /// Click, modifier and pointer buttons.
+    private mutating func runMouse(_ a: Assignment, button i: Int, pressed: Bool) {
+        switch a.type {
+        case .click:
+            if pressed {
+                guard mouseDown[i] == nil else { return }
+                let b = min(2, max(0, a.mouse ?? 0))
+                mouseDown[i] = b
+                mouseActions.append(.button(b, down: true))
+            } else if let b = mouseDown.removeValue(forKey: i) {
+                mouseActions.append(.button(b, down: false))
+            }
+        case .modifier:
+            let m = (a.mods ?? 0) & ModifierBits.all
+            if a.toggle == true { if pressed { heldModifiers[i] = heldModifiers[i] == nil && m != 0 ? m : nil } }
+            else { heldModifiers[i] = pressed && m != 0 ? m : nil }
+        case .pointer:
+            let w = a.ball ?? Self.pointerWheelDefault
+            if a.toggle == true { if pressed { pointer[w] = pointer[w] == nil ? a : nil } }
+            else { pointer[w] = pressed ? a : nil }
+            if pointer[w] == nil { scrollRemainder[w] = nil }
+        default: break
+        }
+    }
+
+    /// A ball or ring of a wheel that is the mouse pointer: move the pointer or scroll.
+    private mutating func movePointer(_ c: Control, _ amount: Int, _ p: Assignment, profile: Profile) {
+        guard let w = Self.wheel(c) else { return }
+        let u = units(c, amount)
+        let fine = (fineHeld > 0 ? profile.fineSpeed ?? Self.fineFactor : 1) * (wheelSpeed[w] ?? 1) * (wheelSpeed[-1] ?? 1)
+        switch c {
+        case .ballX, .ballY:
+            let d = u * Self.pointerPoints * (p.sensitivity ?? 1) * Self.boost(u, p.acceleration) * fine
+            if case .ballX = c { mouseActions.append(.move(dx: d, dy: 0)) } else { mouseActions.append(.move(dx: 0, dy: -d)) }
+        case .ring:
+            let speed = p.scroll ?? 1
+            guard speed > 0 else { return }
+            let total = (scrollRemainder[w] ?? 0) + u * Self.scrollPixels * speed * (p.invert == true ? -1 : 1) * fine
+            let whole = total.rounded(.towardZero)
+            scrollRemainder[w] = total - whole
+            if whole != 0 { mouseActions.append(.scroll(Int(whole))) }
+        case .knob: break
+        }
+    }
+
     /// The bank group of a control: knobs (with their pushes), buttons, or balls and rings.
     func bankGroup(_ c: Control) -> String {
         switch c {
@@ -607,6 +687,8 @@ struct Mapper {
                 || (a?.type == .shift && shiftHeld > 0) || (a?.type == .fine && fineHeld > 0)
                 || (a?.type == .mode && mode != nil && a?.tangentID == mode)
                 || (a?.type == .speed && wheelSpeed[a?.ball ?? -1] != nil)
+                || (a?.type == .pointer && pointer[a?.ball ?? Self.pointerWheelDefault] != nil)
+                || (a?.type == .modifier && heldModifiers[button] != nil)
             if on { mask |= 1 << UInt64(bit) }
         }
         return mask
@@ -618,6 +700,9 @@ struct Mapper {
             if let s = a.keys?.first, s.code != Shortcut.none { keyPresses.append(KeyPress(shortcut: s, down: false)) }
             held[i] = nil
         }
+        // Custom build: mouse buttons up, modifiers off, pointer off (App sends them with the keys).
+        for b in mouseDown.values { mouseActions.append(.button(b, down: false)) }
+        releaseMouse()
     }
 
     /// Acceleration curve: a report with more movement (a faster turn) counts for more than its size, while a
@@ -686,6 +771,7 @@ struct Mapper {
             }
             c = .button(i)
         case .move(let m, _): c = m
+            if isPointer(m) { return true }  // custom build: the mouse, never passed through
         }
         return assignment(c, layout: layout) != nil
     }
@@ -714,12 +800,17 @@ struct Mapper {
                 return []
             }
             return run(a, event: event, profile: profile, controls: controls, lookup: assignment)
-        case .move(let c, _):
+        case .move(let c, let amount):
             switch c {
             case .ring(let b): lastRingMove[b] = now
             case .ballX(let b), .ballY(let b):  // the Element's rings don't nudge its balls
                 if !element, let t = lastRingMove[b], now.timeIntervalSince(t) < Self.ringGuard { return [] }
             default: break
+            }
+            // Custom build: a wheel that is the mouse pointer sends nothing to the app.
+            if let w = Self.wheel(c), let p = pointer[w] {
+                movePointer(c, amount, p, profile: profile)
+                return []
             }
             guard let a = assignment(c) else { return [] }
             return run(a, event: event, profile: profile, controls: controls, lookup: assignment)
@@ -731,7 +822,11 @@ struct Mapper {
     mutating func run(_ a: Assignment, event: PanelEvent, profile: Profile, controls: AppControls?,
                       lookup: (Control) -> Assignment? = { _ in nil }) -> [Data] {
         switch event {
-        case .button(_, let pressed):
+        case .button(let index, let pressed):
+            if a.type == .click || a.type == .modifier || a.type == .pointer {  // custom build
+                runMouse(a, button: index, pressed: pressed)
+                return []
+            }
             if a.type == .speed {
                 let w = a.ball ?? -1
                 if a.toggle == true { if pressed { wheelSpeed[w] = wheelSpeed[w] == nil ? a.speed ?? Self.wheelSpeedDefault : nil } }

@@ -38,7 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         didSet {
             UserDefaults.standard.set(paused, forKey: "paused")
             panel.active = !paused  // paused: the panel sleeps (backlight and LEDs off) until resumed
-            if paused { KeySender.stopRepeats() }
+            if paused { KeySender.stopRepeats(); releaseMouse() }
             update()
         }
     }
@@ -74,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Release the panel while the Mac sleeps: kept awake, it reconnects over Bluetooth and wakes the Mac every few minutes.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             self?.panel.active = false
+            self?.releaseMouse()
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
@@ -84,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ n: Notification) {
+        MouseSender.releaseAll()  // custom build: never leave a modifier key or mouse button down
         panel.release()
         element.active = false
         hub.stop()
@@ -98,7 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var dropTimer: Timer?
 
     private func panelChanged(_ connected: Bool) {
-        if !connected { KeySender.stopRepeats() }  // a held button's release won't come
+        if !connected { KeySender.stopRepeats(); releaseMouse() }  // a held button's release won't come
         dropTimer?.invalidate()
         dropTimer = nil
         if !connected && hub.running && !paused {
@@ -116,6 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func elementChanged() {
         let present = !element.present.isEmpty
+        if elementWasPresent && !present { releaseMouse() }  // custom build: its held buttons won't be released
         elementDropTimer?.invalidate(); elementDropTimer = nil
         if elementWasPresent && !present && hub.running && !paused {
             elementDropTimer = Timer.scheduledTimer(withTimeInterval: Self.dropGrace, repeats: false) { [weak self] _ in
@@ -219,6 +222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Keys land in the front app: no new presses when the preset is a Tangent app in the background
         // From the drawing: Panel Hub is in front, so keys would land in Mapping itself (Delete clears a control)
         if forced != nil || (t.link != nil && t.link !== frontmostLink()) { mapper.keyPresses.removeAll { $0.down } }
+        if forced != nil { mapper.mouseActions.removeAll() }  // custom build: the drawing doesn't drive the Mac's mouse
         sendKeys()
         panel.leds = mapper.leds(profile: t.profile, mode: t.link?.mode)
         showOverlay(e, t)
@@ -396,7 +400,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .button(let i, let pressed): guard pressed else { return }; c = .button(i)
         case .move(let m, let amount): guard abs(amount) > 0 else { return }; c = m
         }
-        guard t.profile.label != false else { return }
+        guard t.profile.label != false, !mapper.isPointer(c) else { return }  // custom build: no label for the mouse
         switch c {
         case .ballX, .ballY, .ring: if t.profile.labelBallsRings == false { return }
         default: break
@@ -414,8 +418,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func sendKeys() { sendKeys(&mapper, app: lastTarget) }
 
+    /// Custom build: let go of every mouse button and modifier key the panels hold, and turn the pointer off.
+    private func releaseMouse() {
+        mapper.releaseMouse()
+        elementMapper.releaseMouse()
+        MouseSender.releaseAll()
+    }
+
     /// Send a mapper's keys and menu commands (to `app`'s menu bar), then clear them.
     private func sendKeys(_ m: inout Mapper, app: String?) {
+        // Custom build: modifier keys first, so clicks and keys in this batch carry them.
+        MouseSender.setModifiers(m.modifierFlags, for: m.element ? "element" : "micro")
+        m.mouseActions.forEach(MouseSender.post)
+        m.mouseActions = []
         m.keyPresses.forEach(KeySender.post)
         m.keyPresses = []
         if !m.menuPresses.isEmpty, let name = app,

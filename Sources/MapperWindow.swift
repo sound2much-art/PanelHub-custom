@@ -383,6 +383,12 @@ final class MapperModel: ObservableObject {
             return "\(panel) \(a.number ?? 0)"
         case .menuItem: return a.menuPath?.last ?? "Menu command: not chosen"
         case .streamDeck: return a.name ?? "Stream Deck action: not chosen"
+        // Custom build: mouse
+        case .click: return ["Left click", "Right click", "Middle click"][min(2, max(0, a.mouse ?? 0))]
+        case .modifier:
+            let k = ModifierBits.label(a.mods ?? 0)
+            return k.isEmpty ? "Modifier keys: not chosen" : "Hold " + k
+        case .pointer: return "Mouse: " + PanelLayout.ballName(a.ball ?? Mapper.pointerWheelDefault).lowercased()
         case .resetBall: return "Reset \(PanelLayout.ballName(a.ball ?? 0).lowercased())"
         case .resetRing: return "Reset \(PanelLayout.ringName(a.ball ?? 0).lowercased())"
         default:
@@ -1123,7 +1129,7 @@ struct AssignmentEditor: View {
     private var kinds: [(Assignment.Kind?, String)] {
         if model.profile?.keyboardOnly == true {
             return movement ? [(nil, "Nothing"), (.keys, "Keyboard keys")]
-                : [(nil, "Nothing"), (.keys, "Keyboard shortcut"), (.menuItem, "Menu command"), (.streamDeck, "Stream Deck action"), (.shift, "Shift"), (.fine, "Fine"), (.speed, "Wheel speed"), (.bank, "Bank")]
+                : [(nil, "Nothing"), (.keys, "Keyboard shortcut"), (.menuItem, "Menu command"), (.streamDeck, "Stream Deck action"), (.shift, "Shift"), (.fine, "Fine"), (.speed, "Wheel speed"), (.bank, "Bank")] + Self.mouseKinds
         }
         // Only what this app offers: kinds with an empty list are left out (Thomas: "hide empty ones").
         let c = model.controls, resolve = model.app == "DaVinci Resolve"
@@ -1140,13 +1146,27 @@ struct AssignmentEditor: View {
             if params { k.append((.reset, "Reset")) }
             if menus { k.append((.menu, "Menu, next item")) }
             if (c?.modes.count ?? 0) > 1 { k.append((.mode, "Switch app mode")) }
-            k += [(.keys, "Keyboard shortcut"), (.menuItem, "Menu command"), (.streamDeck, "Stream Deck action"), (.shift, "Shift"), (.fine, "Fine"), (.speed, "Wheel speed"), (.bank, "Bank")]
+            k += [(.keys, "Keyboard shortcut"), (.menuItem, "Menu command"), (.streamDeck, "Stream Deck action"), (.shift, "Shift"), (.fine, "Fine"), (.speed, "Wheel speed"), (.bank, "Bank")] + Self.mouseKinds
         }
         // What the control already does stays listed, even if the app's list isn't loaded right now.
         if let t = Self.group(model.assignment(control)?.type), !k.contains(where: { $0.0 == t }) {
             k.append((t, t == .element ? elementTitle : t == .reset ? "Reset" : t.rawValue.capitalized))
         }
         return k
+    }
+
+    /// Custom build: the mouse kinds, for buttons.
+    static let mouseKinds: [(Assignment.Kind?, String)] = [(.click, "Mouse click"), (.modifier, "Hold modifier keys"), (.pointer, "Mouse pointer")]
+
+    /// What a newly chosen kind starts with.
+    static func starter(_ k: Assignment.Kind) -> Assignment {
+        switch k {
+        case .speed: return Assignment(type: .speed, toggle: true)
+        case .bank: return Assignment(type: .bank, step: 1)
+        case .pointer: return Assignment(type: .pointer, acceleration: Mapper.pointerAccelerationDefault, toggle: true)
+        case .modifier: return Assignment(type: .modifier, mods: ModifierBits.command)
+        default: return Assignment(type: k)
+        }
     }
 
     /// Reset a parameter / ball / ring share one entry in the Does menu.
@@ -1162,7 +1182,8 @@ struct AssignmentEditor: View {
             Picker("Does", selection: Binding<Assignment.Kind?>(
                 get: { Self.group(a?.type) },
                 set: { k in if k != Self.group(a?.type) {
-                    var b = k.map { $0 == .speed ? Assignment(type: .speed, toggle: true) : $0 == .bank ? Assignment(type: .bank, step: 1) : Assignment(type: $0) }
+                    var b = k.map(Self.starter)
+                    if let k, [.click, .modifier, .pointer].contains(k) { KeySender.askIfNeeded() }  // custom build
                     b?.title = a?.title   // the button keeps its display name
                     model.set(b, for: control)
                 } })) {
@@ -1351,6 +1372,66 @@ struct AssignmentEditor: View {
             Text(model.bankCount < 2 ? "There's only one bank: add one with the Bank menu in the toolbar."
                  : "Next and previous go round the \(model.bankCount) banks. A control a bank leaves alone does what it does in bank 1.")
                 .font(.caption).foregroundStyle(Theme.text2)
+        case .click:
+            Picker("Button", selection: Binding(get: { a.mouse ?? 0 }, set: { v in
+                var b = a; b.mouse = v == 0 ? nil : v; model.set(b, for: control)
+            })) {
+                Text("Left").tag(0)
+                Text("Right").tag(1)
+                Text("Middle").tag(2)
+            }
+            .pickerStyle(.segmented)
+            Text("Clicks where the pointer is, with any keys a Hold modifier keys button has on. Hold the panel button to drag.")
+                .font(.caption).foregroundStyle(Theme.text2)
+            accessibilityLink
+        case .modifier:
+            HStack(spacing: 14) {
+                ForEach(0..<ModifierBits.symbols.count, id: \.self) { n in
+                    let bit = ModifierBits.symbols[n].0
+                    Toggle(ModifierBits.symbols[n].1 + " " + ["Control", "Option", "Shift", "Command"][n], isOn: Binding(
+                        get: { (a.mods ?? 0) & bit != 0 },
+                        set: { v in var b = a; b.mods = v ? (a.mods ?? 0) | bit : (a.mods ?? 0) & ~bit; model.set(b, for: control) }))
+                    .toggleStyle(.checkbox)
+                }
+            }
+            works(a)
+            Text("Like holding these keys on the keyboard, also for clicks, scrolls and keys from your own mouse, trackpad and keyboard.")
+                .font(.caption).foregroundStyle(Theme.text2)
+            ledNote
+            accessibilityLink
+        case .pointer:
+            Picker("Ball", selection: Binding(get: { a.ball ?? Mapper.pointerWheelDefault }, set: { v in
+                var b = a; b.ball = v; model.set(b, for: control)
+            })) {
+                ForEach(model.wheels, id: \.self) { Text(PanelLayout.ballName($0)).tag($0) }
+            }
+            SensitivityRow(value: a.sensitivity ?? 1, set: { v in var b = a; b.sensitivity = v; model.set(b, for: control) }, label: "Pointer speed")
+            HStack {
+                Text("Acceleration").foregroundStyle(Theme.text2)
+                Slider(value: Binding(get: { a.acceleration ?? 0 }, set: { v in
+                    var b = a; b.acceleration = v < 0.02 ? nil : (v * 100).rounded() / 100; model.set(b, for: control)
+                }), in: 0...3)
+                Text(a.acceleration.map { String(format: "%.2f", $0) } ?? "Off").monospacedDigit().frame(width: 40, alignment: .trailing)
+            }
+            .resetOnDoubleClick { var b = a; b.acceleration = Mapper.pointerAccelerationDefault; model.set(b, for: control) }
+            .help("Slow ball moves stay precise, fast ones cross the screen.")
+            let scroll = a.scroll ?? 1
+            HStack {
+                Text("Ring scroll").foregroundStyle(Theme.text2)
+                Slider(value: Binding(get: { scroll }, set: { v in
+                    var b = a; let r = (v * 20).rounded() / 20; b.scroll = r == 1 ? nil : r; model.set(b, for: control)
+                }), in: 0...5)
+                Text(scroll == 0 ? "Off" : "×" + String(format: "%g", scroll)).monospacedDigit().frame(width: 44, alignment: .trailing)
+            }
+            .resetOnDoubleClick { var b = a; b.scroll = nil; model.set(b, for: control) }
+            Toggle("Invert scroll direction", isOn: Binding(get: { a.invert == true }, set: { v in
+                var b = a; b.invert = v ? true : nil; model.set(b, for: control)
+            }))
+            works(a)
+            Text("While it's on, this ball moves the Mac's pointer and its ring scrolls. They send nothing to \(model.app) then, so the grade can't change. Fine slows the pointer too.")
+                .font(.caption).foregroundStyle(Theme.text2)
+            ledNote
+            accessibilityLink
         case .shift, .fine, .speed:
             if a.type == .speed {
                 Picker("Wheel", selection: Binding(get: { a.ball ?? -1 }, set: { v in
@@ -1396,6 +1477,33 @@ struct AssignmentEditor: View {
             if !model.element, PanelReport.ledBit[{ if case .button(let i) = control { return i } else { return -1 } }()] != nil {
                 Text("Its light shows when it's on.").font(.caption).foregroundStyle(Theme.text2)
             }
+        }
+    }
+
+    // MARK: Custom build: shared rows of the mouse kinds
+
+    private func works(_ a: Assignment) -> some View {
+        Picker("Works", selection: Binding(get: { a.toggle == true }, set: { v in
+            var b = a; b.toggle = v ? true : nil; model.set(b, for: control)
+        })) {
+            Text("While held").tag(false)
+            Text("On / off with each press").tag(true)
+        }
+    }
+
+    @ViewBuilder private var ledNote: some View {
+        if !model.element, PanelReport.ledBit[{ if case .button(let i) = control { return i } else { return -1 } }()] != nil {
+            Text("Its light shows when it's on.").font(.caption).foregroundStyle(Theme.text2)
+        }
+    }
+
+    @ViewBuilder private var accessibilityLink: some View {
+        if !KeySender.allowed {
+            Button("Allow Panel Hub in Accessibility to use the mouse") {
+                KeySender.askIfNeeded()
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+            }
+            .buttonStyle(.link).font(.caption)
         }
     }
 

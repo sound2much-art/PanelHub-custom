@@ -23,7 +23,11 @@ final class Updater: ObservableObject {
 
     private var current: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0" }
 
+    /// Custom build: never offer the official version, it would replace this one (and its mouse features).
+    static let enabled = false
+
     func start() {
+        guard Self.enabled else { result = "Updates are off in this custom build"; return }
         timer = Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { _ in
             Task { @MainActor in await Updater.shared.check() }
         }
@@ -31,6 +35,7 @@ final class Updater: ObservableObject {
     }
 
     func check() async {
+        guard Self.enabled else { available = nil; result = "Updates are off in this custom build"; return }
         result = nil
         var request = URLRequest(url: Self.latestRelease)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")

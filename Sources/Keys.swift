@@ -34,7 +34,8 @@ enum KeySender {
 
     private static func send(_ s: Shortcut, down: Bool, autorepeat: Bool = false) {
         guard let e = CGEvent(keyboardEventSource: source, virtualKey: s.code, keyDown: down) else { return }
-        e.flags = CGEventFlags(rawValue: UInt64(s.mods))  // NSEvent and CGEvent share these bits
+        // NSEvent and CGEvent share these bits. Custom build: plus any modifier a panel button holds.
+        e.flags = CGEventFlags(rawValue: UInt64(s.mods | MouseSender.held))
         if autorepeat { e.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
         e.post(tap: .cghidEventTap)
     }
