@@ -340,7 +340,8 @@ extension UInt32 {
 
 /// What one control does. Stored in JSON as {"type": "parameter", "id": "0x00033002", ...}.
 struct Assignment: Codable, Equatable {
-    enum Kind: String, Codable { case parameter, reset, resetBall, resetRing, action, menu, mode, shift, fine, element, keys, menuItem, speed, streamDeck, bank }
+    enum Kind: String, Codable { case parameter, reset, resetBall, resetRing, action, menu, mode, shift, fine, element, keys, menuItem, speed, streamDeck, bank,
+        click, modifier, pointer }  // custom build: mouse click, held modifier keys, ball as mouse pointer
     var type: Kind
     var id: String?             // hex Tangent ID for parameter/reset/action/menu/mode; streamDeck: the MCP Deck action's ID
     var ball: Int?              // resetBall / resetRing: resets what ball n (X, Y) or ring n is assigned to; speed: wheel n, nil = all
@@ -361,6 +362,12 @@ struct Assignment: Codable, Equatable {
     var bank: Int?              // bank: the bank to go to (1, 2...) when there's no step
     var group: String?          // bank: which controls change bank: "knobs", "buttons" or "balls"; nil = all three
                                 // (bank's `panel`: nil = the panel the button is on, "all" = every panel)
+    // Custom build (mouse):
+    var mouse: Int?             // click: 0 left (default), 1 right, 2 middle
+    var mods: UInt?             // modifier: CGEvent/NSEvent modifier bits held while on (⌘ ⌥ ⌃ ⇧)
+    var scroll: Double?         // pointer: ring scroll speed, default 1, 0 = the ring does nothing
+                                // (pointer's `ball` = the wheel that becomes the mouse, nil = Gain;
+                                //  sensitivity / acceleration = pointer speed / curve; invert = scroll direction)
 
     var tangentID: UInt32? { id.flatMap { UInt32(hex: $0) } }
 }
@@ -373,6 +380,22 @@ struct Shortcut: Codable, Equatable {
 
 /// A key the bridge presses or releases in the front app.
 struct KeyPress: Equatable { var shortcut: Shortcut; var down: Bool }
+
+/// Custom build: what the bridge does with the Mac's mouse. App sends them through MouseSender.
+enum MouseAction: Equatable {
+    case move(dx: Double, dy: Double)   // points, screen direction (+y = down)
+    case scroll(Int)                    // pixels, + = content moves down (like a wheel turned away)
+    case button(Int, down: Bool)        // 0 left, 1 right, 2 middle
+}
+
+/// Custom build: the modifier keys a held-modifier button can hold (same bits as NSEvent and CGEvent).
+enum ModifierBits {
+    static let shift: UInt = 1 << 17, control: UInt = 1 << 18, option: UInt = 1 << 19, command: UInt = 1 << 20
+    static let all = shift | control | option | command
+    /// In the order macOS shows them.
+    static let symbols: [(UInt, String)] = [(control, "⌃"), (option, "⌥"), (shift, "⇧"), (command, "⌘")]
+    static func label(_ m: UInt) -> String { symbols.filter { m & $0.0 != 0 }.map(\.1).joined() }
+}
 
 struct Layout: Codable, Equatable {
     var controls: [String: Assignment] = [:]
