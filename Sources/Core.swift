@@ -172,8 +172,12 @@ enum ResolveNav {
                 let bounds = [a - 1] + cuts + [b]
                 let ps = (0..<bounds.count - 1).map { (bounds[$0] + 1, bounds[$0 + 1]) }
                 let cs = ps.map { col($0.0, $0.1) }
-                guard zip(cs, cs.dropFirst()).allSatisfy({ $1 == $0 + 1 }),
-                      zip(ps, cs).dropFirst().allSatisfy({ Double($0.0 + $0.1) / 2 - Double($1) * width / 3 >= 2 }) else { return }
+                // Custom build: typed closure, Swift 6.2.4 (Xcode 26.3) can't type-check the shorthand form in reasonable time.
+                let clear = zip(ps, cs).dropFirst().allSatisfy { (e: ((Int, Int), Int)) -> Bool in
+                    let mid = Double(e.0.0 + e.0.1) / 2
+                    return mid - Double(e.1) * width / 3 >= 2
+                }
+                guard zip(cs, cs.dropFirst()).allSatisfy({ $1 == $0 + 1 }), clear else { return }
                 let score = zip(ps, cs).map { abs(Double($0.0 + $0.1) / 2 - centre($1)) }.reduce(0, +)
                 if best == nil || score < best!.1 { best = (ps, score) }
             }
@@ -565,7 +569,7 @@ struct Mapper {
     static func wheel(_ c: Control) -> Int? {
         switch c {
         case .ballX(let w), .ballY(let w), .ring(let w): return w
-        case .knob: return nil
+        case .knob, .button: return nil
         }
     }
     /// Whether a wheel is the mouse pointer now (its ball and ring send nothing to the app).
@@ -619,7 +623,7 @@ struct Mapper {
             let whole = total.rounded(.towardZero)
             scrollRemainder[w] = total - whole
             if whole != 0 { mouseActions.append(.scroll(Int(whole))) }
-        case .knob: break
+        case .knob, .button: break
         }
     }
 
