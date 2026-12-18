@@ -454,59 +454,59 @@ let mouseProfile = Profile(app: "DaVinci Resolve", layouts: ["default": Layout(c
 ])])
 let mouseJSON = try! JSONEncoder().encode(mouseProfile)
 check((try? JSONDecoder().decode(Profile.self, from: mouseJSON)) == mouseProfile, "mouse kinds survive saving a preset")
-var mm = Mapper()
-func press(_ b: Int, _ m: inout Mapper, _ p: Profile = mouseProfile) -> [Data] {
+var mouseMap = Mapper()
+func mousePress(_ b: Int, _ m: inout Mapper, _ p: Profile = mouseProfile) -> [Data] {
     m.handle(.button(b, pressed: true), profile: p, mode: nil, controls: nil) + m.handle(.button(b, pressed: false), profile: p, mode: nil, controls: nil)
 }
-check(!mm.handle(.move(.ballX(2), 5), profile: mouseProfile, mode: nil, controls: nil).isEmpty && mm.mouseActions.isEmpty, "ball grades until mouse mode")
-check(press(22, &mm).isEmpty && mm.isPointer(.ballX(2)) && mm.isPointer(.ring(2)) && !mm.isPointer(.ballX(0)), "pointer button turns the right ball into the mouse")
-check(mm.leds(profile: mouseProfile, mode: nil) & bit(22) != 0, "pointer LED on")
+check(!mouseMap.handle(.move(.ballX(2), 5), profile: mouseProfile, mode: nil, controls: nil).isEmpty && mouseMap.mouseActions.isEmpty, "ball grades until mouse mode")
+check(mousePress(22, &mouseMap).isEmpty && mouseMap.isPointer(.ballX(2)) && mouseMap.isPointer(.ring(2)) && !mouseMap.isPointer(.ballX(0)), "pointer button turns the right ball into the mouse")
+check(mouseMap.leds(profile: mouseProfile, mode: nil) & bit(22) != 0, "pointer LED on")
 let t1 = Date()
-let pointerFrames = mm.handle(.move(.ballX(2), 4), profile: mouseProfile, mode: nil, controls: nil, now: t1)
-    + mm.handle(.move(.ballY(2), 2), profile: mouseProfile, mode: nil, controls: nil, now: t1)
-    + mm.handle(.move(.ring(2), 30), profile: mouseProfile, mode: nil, controls: nil, now: t1.addingTimeInterval(1))
+let pointerFrames = mouseMap.handle(.move(.ballX(2), 4), profile: mouseProfile, mode: nil, controls: nil, now: t1)
+    + mouseMap.handle(.move(.ballY(2), 2), profile: mouseProfile, mode: nil, controls: nil, now: t1)
+    + mouseMap.handle(.move(.ring(2), 30), profile: mouseProfile, mode: nil, controls: nil, now: t1.addingTimeInterval(1))
 check(pointerFrames.isEmpty, "mouse mode sends nothing to Resolve: \(pointerFrames.count) frames")
-check(mm.handles(.move(.ballX(2), 3), profile: mouseProfile, mode: nil), "Element: a pointer wheel never passes through")
-if mm.mouseActions.count == 3, case .move(let dx, 0) = mm.mouseActions[0], case .move(0, let dy) = mm.mouseActions[1], case .scroll(let px) = mm.mouseActions[2] {
+check(mouseMap.handles(.move(.ballX(2), 3), profile: mouseProfile, mode: nil), "Element: a pointer wheel never passes through")
+if mouseMap.mouseActions.count == 3, case .move(let dx, 0) = mouseMap.mouseActions[0], case .move(0, let dy) = mouseMap.mouseActions[1], case .scroll(let px) = mouseMap.mouseActions[2] {
     check(dx > 0 && dy < 0 && px == 120, "right = +x, up = -y on screen, clockwise ring scrolls down: \(dx) \(dy) \(px)")
-} else { check(false, "pointer actions: \(mm.mouseActions)") }
-mm.mouseActions = []
-_ = mm.handle(.button(25, pressed: true), profile: mouseProfile, mode: nil, controls: nil)
-_ = mm.handle(.move(.ballX(2), 4), profile: mouseProfile, mode: nil, controls: nil, now: t1.addingTimeInterval(2))
-_ = mm.handle(.button(25, pressed: false), profile: mouseProfile, mode: nil, controls: nil)
-if case .move(let fdx, _)? = mm.mouseActions.first { check(abs(fdx - 4 * Mapper.pointerPoints * Mapper.fineFactor) < 0.001, "Fine slows the pointer: \(fdx)") }
-else { check(false, "pointer under Fine: \(mm.mouseActions)") }
-mm.mouseActions = []
-check(press(22, &mm).isEmpty && !mm.isPointer(.ballX(2)) && mm.leds(profile: mouseProfile, mode: nil) & bit(22) == 0, "second press: ball grades again")
-check(!mm.handle(.move(.ballX(2), 5), profile: mouseProfile, mode: nil, controls: nil, now: t1.addingTimeInterval(3)).isEmpty, "ball drives Resolve again")
-_ = mm.handle(.button(13, pressed: true), profile: mouseProfile, mode: nil, controls: nil)
-check(mm.modifierFlags == ModifierBits.command | ModifierBits.option && mm.leds(profile: mouseProfile, mode: nil) & bit(13) != 0, "modifier held while pressed, LED on")
-_ = mm.handle(.button(30, pressed: true), profile: mouseProfile, mode: nil, controls: nil)
-check(mm.mouseActions == [.button(1, down: true)], "right click down: \(mm.mouseActions)")
-_ = mm.handle(.button(30, pressed: false), profile: mouseProfile, mode: nil, controls: nil)
-_ = mm.handle(.button(13, pressed: false), profile: mouseProfile, mode: nil, controls: nil)
-check(mm.mouseActions == [.button(1, down: true), .button(1, down: false)] && mm.modifierFlags == 0, "click up, modifier released with its button")
-mm.mouseActions = []
+} else { check(false, "pointer actions: \(mouseMap.mouseActions)") }
+mouseMap.mouseActions = []
+_ = mouseMap.handle(.button(25, pressed: true), profile: mouseProfile, mode: nil, controls: nil)
+_ = mouseMap.handle(.move(.ballX(2), 4), profile: mouseProfile, mode: nil, controls: nil, now: t1.addingTimeInterval(2))
+_ = mouseMap.handle(.button(25, pressed: false), profile: mouseProfile, mode: nil, controls: nil)
+if case .move(let fdx, _)? = mouseMap.mouseActions.first { check(abs(fdx - 4 * Mapper.pointerPoints * Mapper.fineFactor) < 0.001, "Fine slows the pointer: \(fdx)") }
+else { check(false, "pointer under Fine: \(mouseMap.mouseActions)") }
+mouseMap.mouseActions = []
+check(mousePress(22, &mouseMap).isEmpty && !mouseMap.isPointer(.ballX(2)) && mouseMap.leds(profile: mouseProfile, mode: nil) & bit(22) == 0, "second press: ball grades again")
+check(!mouseMap.handle(.move(.ballX(2), 5), profile: mouseProfile, mode: nil, controls: nil, now: t1.addingTimeInterval(3)).isEmpty, "ball drives Resolve again")
+_ = mouseMap.handle(.button(13, pressed: true), profile: mouseProfile, mode: nil, controls: nil)
+check(mouseMap.modifierFlags == ModifierBits.command | ModifierBits.option && mouseMap.leds(profile: mouseProfile, mode: nil) & bit(13) != 0, "modifier held while pressed, LED on")
+_ = mouseMap.handle(.button(30, pressed: true), profile: mouseProfile, mode: nil, controls: nil)
+check(mouseMap.mouseActions == [.button(1, down: true)], "right click down: \(mouseMap.mouseActions)")
+_ = mouseMap.handle(.button(30, pressed: false), profile: mouseProfile, mode: nil, controls: nil)
+_ = mouseMap.handle(.button(13, pressed: false), profile: mouseProfile, mode: nil, controls: nil)
+check(mouseMap.mouseActions == [.button(1, down: true), .button(1, down: false)] && mouseMap.modifierFlags == 0, "click up, modifier released with its button")
+mouseMap.mouseActions = []
 var toggleMods = mouseProfile
 toggleMods.assign(Assignment(type: .modifier, toggle: true, mods: ModifierBits.shift), to: "button 13", layout: "default", shift: false)
-_ = press(13, &mm, toggleMods)
-check(mm.modifierFlags == ModifierBits.shift, "on/off modifier stays on after release")
-_ = press(13, &mm, toggleMods)
-check(mm.modifierFlags == 0, "second press releases it")
+_ = mousePress(13, &mouseMap, toggleMods)
+check(mouseMap.modifierFlags == ModifierBits.shift, "on/off modifier stays on after release")
+_ = mousePress(13, &mouseMap, toggleMods)
+check(mouseMap.modifierFlags == 0, "second press releases it")
 // Nothing left down: switching apps releases a held click and modifier and turns the pointer off
-_ = mm.handle(.button(31, pressed: true), profile: mouseProfile, mode: nil, controls: nil)
-_ = mm.handle(.button(13, pressed: true), profile: mouseProfile, mode: nil, controls: nil)
-_ = press(22, &mm)
-mm.mouseActions = []
-mm.releaseKeys()
-check(mm.mouseActions == [.button(0, down: false)] && mm.modifierFlags == 0 && !mm.isPointer(.ballX(2)), "releaseKeys lets go of the mouse: \(mm.mouseActions)")
-check(mm.handle(.button(31, pressed: false), profile: mouseProfile, mode: nil, controls: nil).isEmpty && mm.mouseActions.count == 1, "a late release sends no second mouse up")
-_ = mm.handle(.button(13, pressed: false), profile: mouseProfile, mode: nil, controls: nil)
+_ = mouseMap.handle(.button(31, pressed: true), profile: mouseProfile, mode: nil, controls: nil)
+_ = mouseMap.handle(.button(13, pressed: true), profile: mouseProfile, mode: nil, controls: nil)
+_ = mousePress(22, &mouseMap)
+mouseMap.mouseActions = []
+mouseMap.releaseKeys()
+check(mouseMap.mouseActions == [.button(0, down: false)] && mouseMap.modifierFlags == 0 && !mouseMap.isPointer(.ballX(2)), "releaseKeys lets go of the mouse: \(mouseMap.mouseActions)")
+check(mouseMap.handle(.button(31, pressed: false), profile: mouseProfile, mode: nil, controls: nil).isEmpty && mouseMap.mouseActions.count == 1, "a late release sends no second mouse up")
+_ = mouseMap.handle(.button(13, pressed: false), profile: mouseProfile, mode: nil, controls: nil)
 // Panel gone: state cleared without sending (App releases the Mac's side)
-_ = mm.handle(.button(13, pressed: true), profile: mouseProfile, mode: nil, controls: nil)
-_ = press(22, &mm)
-mm.releaseMouse()
-check(mm.modifierFlags == 0 && !mm.isPointer(.ballX(2)) && mm.leds(profile: mouseProfile, mode: nil) & bit(22) == 0, "releaseMouse clears everything")
+_ = mouseMap.handle(.button(13, pressed: true), profile: mouseProfile, mode: nil, controls: nil)
+_ = mousePress(22, &mouseMap)
+mouseMap.releaseMouse()
+check(mouseMap.modifierFlags == 0 && !mouseMap.isPointer(.ballX(2)) && mouseMap.leds(profile: mouseProfile, mode: nil) & bit(22) == 0, "releaseMouse clears everything")
 check(ModifierBits.label(ModifierBits.command | ModifierBits.shift | ModifierBits.control) == "⌃⇧⌘", "modifier label in macOS order")
 
 if failures > 0 { print("\(failures) test(s) failed"); exit(1) }
