@@ -1,0 +1,26 @@
+# Compile check and tests on a GitHub-hosted Mac. Nothing is signed, uploaded or released.
+# Kept cheap: macOS minutes count against the free monthly allowance.
+name: build
+on:
+  push:
+  workflow_dispatch:
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: swift --version
+      - name: Tests
+        run: |
+          mkdir -p build
+          swiftc -O Sources/Core.swift Sources/Element.swift tests/main.swift -o build/tests
+          ./build/tests
+      - name: Compile app (Apple Silicon)
+        run: swiftc -parse-as-library -target arm64-apple-macos13.0 Sources/*.swift -o build/PanelHub-arm64
+      - name: Compile app (Intel)
+        run: swiftc -parse-as-library -target x86_64-apple-macos13.0 Sources/*.swift -o build/PanelHub-x86_64
