@@ -97,6 +97,11 @@ acceleration 2, upstream's tuned values).
   behind and the value kept moving). An HDR turn ends after 3 s without a move (was 0.7 s), so it banks less.
   Global via the Offset button isn't possible: that is Resolve's own Blackmagic panel link, not Tangent.
 
+- custom.11 (nana: "the mouse trackball has fragmented movement"): the pointer replay ran out before a late
+  burst (Bluetooth ~50 ms apart, USB jitter, default delay 45 ms), stopped, then jumped. ReportCadence measures
+  the gap between bursts (mean + 2.5 x deviation) and the replay waits at least that long; Smoothing is now the
+  least delay. A burst that comes after the replay caught up glides on from where the pointer is (no jump).
+
 ## Build and install on the Mac
 
 Needs Xcode Command Line Tools and, once, the self-signed certificate "Panel Hub Local Signing"

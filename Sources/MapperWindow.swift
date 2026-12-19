@@ -1269,7 +1269,7 @@ struct BallEditor: View {
             }
         }
         .resetOnDoubleClick { setMouse { $0.smooth = nil } }
-        .help("The panel reports the ball about 25 times a second, a mouse 125 to 1000. Smoothing draws the pointer's path between the panel's reports, so it glides, and trails the ball by this much. Off: the pointer jumps at each report. Over Bluetooth (about 20 reports a second) try 60 to 70 ms.")
+        .help("The panel reports the ball about 25 times a second (USB), 20 over Bluetooth; a mouse 125 to 1000. Smoothing draws the pointer's path between the panel's reports, so it glides. It trails the ball by at least this much, more if the panel's reports come further apart (measured as you move). Off: the pointer jumps at each report.")
         if (m.scroll ?? 0) > 0 {  // set by an earlier build: the ring scrolls; scrolling is its own option now
             Button("The ring scrolls while this ball is the mouse: turn that off") { setMouse { $0.scroll = 0; $0.invert = nil } }
                 .buttonStyle(.link)

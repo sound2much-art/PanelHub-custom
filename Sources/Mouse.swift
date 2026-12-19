@@ -23,6 +23,9 @@ enum MouseSender {
     /// Seconds the pointer trails the ball (0 = move at each report). App sets it from the Mouse ball.
     static var smoothing = Mapper.pointerSmoothDefault / 1000
     private static var track = (x: PointerTrack(), y: PointerTrack())
+    private static var cadence = ReportCadence()
+    /// Replay time of the last tick: never goes back, even when the delay grows.
+    private static var played = -Double.infinity
     private static var ticker: DispatchSourceTimer?
     /// Pointer events a second while gliding (a good mouse sends 1000).
     private static let rate = 240.0
@@ -114,8 +117,9 @@ enum MouseSender {
     private static func glide(_ dx: Double, _ dy: Double) {
         guard smoothing > 0 else { move(dx, dy); return }
         let now = ProcessInfo.processInfo.systemUptime
-        if dx != 0 { track.x.add(dx, at: now) }
-        if dy != 0 { track.y.add(dy, at: now) }
+        cadence.report(at: now)
+        if dx != 0 { track.x.add(dx, at: now, span: cadence.mean) }
+        if dy != 0 { track.y.add(dy, at: now, span: cadence.mean) }
         guard ticker == nil else { return }
         let t = DispatchSource.makeTimerSource(queue: .main)
         t.schedule(deadline: .now(), repeating: 1 / rate, leeway: .microseconds(500))
@@ -125,7 +129,9 @@ enum MouseSender {
     }
 
     private static func tick() {
-        let at = ProcessInfo.processInfo.systemUptime - smoothing
+        // Smoothing is the least delay; the panel's own rhythm (measured) can need more.
+        let at = max(played, ProcessInfo.processInfo.systemUptime - max(smoothing, cadence.delay))
+        played = at
         let dx = track.x.take(at: at), dy = track.y.take(at: at)
         if dx != 0 || dy != 0 { move(dx, dy) }
         if track.x.idle && track.y.idle { stopGliding() }
@@ -135,6 +141,7 @@ enum MouseSender {
         ticker?.cancel()
         ticker = nil
         track = (PointerTrack(), PointerTrack())
+        played = -Double.infinity
     }
 
     /// Moves the pointer by a fraction of a point too: on a Retina screen half a point is a pixel.

@@ -419,22 +419,29 @@ struct PointerTrack {
     private var points: [(t: Double, p: Double)] = []  // report time, all movement up to it
     private(set) var total = 0.0
     private var sent = 0.0
+    /// Last replay time asked for (take).
+    private var played = -Double.infinity
 
-    /// A report: d points at time t (seconds, rising).
-    mutating func add(_ d: Double, at t: Double) {
+    /// A report: d points at time t (seconds, rising). `span`: the usual time between bursts (ReportCadence).
+    mutating func add(_ d: Double, at t: Double, span: Double = PointerTrack.gap) {
         if let last = points.last, t - last.t < Self.burst, points.count >= 2 {
             total += d
             points[points.count - 1].p = total  // same burst: one point
             return
         }
         // Starting after a rest: glide over one burst gap instead of jumping.
-        if points.last.map({ t - $0.t > Self.gap * 2.5 }) ?? true { points.append((t - Self.gap, total)) }
+        let rest = points.last.map { t - $0.t > span * 2.5 } ?? true
+        var start = rest ? t - span : -Double.infinity
+        // A late burst, with the replay already past the last one: glide on from where the pointer is, no jump.
+        if let last = points.last, played > last.t { start = max(start, played) }
+        if start > (points.last?.t ?? -Double.infinity), start < t { points.append((start, total)) }
         total += d
         points.append((t, total))
     }
 
     /// The movement due by time t that wasn't taken yet.
     mutating func take(at t: Double) -> Double {
+        played = max(played, t)
         while points.count >= 2 && points[1].t <= t { points.removeFirst() }
         var p = total
         if points.count >= 2 {
@@ -449,6 +456,29 @@ struct PointerTrack {
     /// Nothing left to send.
     var idle: Bool { points.count <= 1 && sent == total }
     mutating func reset() { self = PointerTrack() }
+}
+
+/// Custom build: how often the ball's bursts come (USB about 40 ms apart, Bluetooth about 50, both with jitter),
+/// so the pointer is replayed late enough that the next burst is always there before it runs out. Too short a
+/// delay made it stop at each burst and catch up: fragmented movement.
+struct ReportCadence {
+    private(set) var mean = PointerTrack.gap
+    private(set) var dev = 0.004
+    private var last = -Double.infinity        // last report, any axis
+    private var burstStart = -Double.infinity
+
+    mutating func report(at t: Double) {
+        defer { last = t }
+        guard t - last >= PointerTrack.burst else { return }  // X and Y of one burst come a few ms apart
+        let i = t - burstStart
+        burstStart = t
+        guard i < 0.15 else { return }  // after a rest: no gap to learn from
+        mean += 0.15 * (i - mean)
+        dev += 0.15 * (abs(i - mean) - dev)
+    }
+
+    /// How late to replay the ball: the usual gap plus room for a late burst.
+    var delay: Double { min(0.15, mean + 2.5 * dev + 0.004) }
 }
 
 /// Custom build: the modifier keys a held-modifier button can hold (same bits as NSEvent and CGEvent).

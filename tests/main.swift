@@ -554,6 +554,23 @@ check(near(glideX.take(at: 2.02), 7) && !glideX.idle && near(glideX.take(at: 2.5
 glideX.add(-3, at: 2.5)
 glideX.reset()
 check(glideX.idle && near(glideX.take(at: 3), 0), "reset drops what's left")
+var lateX = PointerTrack()
+lateX.add(10, at: 5.0)
+check(near(lateX.take(at: 5.0), 10) && near(lateX.take(at: 5.03), 0), "caught up, waiting for the next burst")
+lateX.add(10, at: 5.06)                               // late burst: glide on from the replay, no jump
+check(near(lateX.take(at: 5.035), 10.0 / 6), "late burst: no jump")
+check(near(lateX.take(at: 5.06), 10 - 10.0 / 6) && lateX.idle, "late burst: all of it by its time")
+
+// Custom build: the ball's rhythm sets how late the pointer replays it
+var usb = ReportCadence()
+for n in 0..<40 { usb.report(at: Double(n) * 0.04); usb.report(at: Double(n) * 0.04 + 0.006) }  // X then Y, 6 ms apart
+check(abs(usb.mean - 0.04) < 0.002 && usb.delay > 0.04 && usb.delay < 0.06, "USB: bursts 40 ms apart: \(usb.mean) \(usb.delay)")
+var bt = ReportCadence()
+for n in 0..<40 { bt.report(at: Double(n) * 0.05 + (n % 2 == 0 ? 0 : 0.008)) }  // 50 ms with jitter
+check(bt.delay > 0.055 && bt.delay < 0.09, "Bluetooth: replays later: \(bt.mean) \(bt.delay)")
+var rested = usb
+rested.report(at: 100); rested.report(at: 100.04)
+check(abs(rested.mean - usb.mean) < 0.002, "a rest isn't a gap")
 
 // Custom build: Drag / Click on screen (HDR palette): spots in the app's window, nothing sent to the app
 let spotProfile = Profile(app: "DaVinci Resolve", layouts: ["default": Layout(controls: [
