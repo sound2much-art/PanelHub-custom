@@ -1424,17 +1424,25 @@ struct AssignmentEditor: View {
                     SensitivityRow(value: a.sensitivity ?? 1) { v in
                         var b = a; b.sensitivity = v; model.set(b, for: control)
                     }
+                    // custom build: Mouse scroll accelerates by default (nil = Mapper.scrollAccelerationDefault, 0 = off)
+                    let scroll = a.type == .mouseScroll
+                    let accel: Double = scroll ? (a.acceleration ?? Mapper.scrollAccelerationDefault) : (a.acceleration ?? 0)
+                    let setAccel: (Double) -> Void = { v in
+                        let v = min(5, max(0, v))
+                        let r = (v * 100).rounded() / 100
+                        var b = a
+                        if scroll { b.acceleration = abs(r - Mapper.scrollAccelerationDefault) < 0.005 ? nil : (v < 0.02 ? 0 : r) }
+                        else { b.acceleration = v < 0.02 ? nil : r }
+                        model.set(b, for: control)
+                    }
                     HStack {
                         Text("Acceleration")
-                        Slider(value: Binding(get: { a.acceleration ?? 0 }, set: { v in
-                            var b = a; b.acceleration = v < 0.02 ? nil : (v * 100).rounded() / 100; model.set(b, for: control)
-                        }), in: 0...5)
-                        NumberField(text: a.acceleration.map { String(format: "%.2f", $0) } ?? "Off", value: a.acceleration ?? 0, width: 40) { v in
-                            let v = min(5, max(0, v)); var b = a; b.acceleration = v < 0.02 ? nil : (v * 100).rounded() / 100; model.set(b, for: control)
-                        }
+                        Slider(value: Binding(get: { accel }, set: { setAccel($0) }), in: 0...5)
+                        NumberField(text: accel < 0.02 ? "Off" : String(format: "%.2f", accel), value: accel, width: 40) { setAccel($0) }
                     }
                     .resetOnDoubleClick { var b = a; b.acceleration = nil; model.set(b, for: control) }
-                    .help("Sensitivity sets slow, precise moves. Acceleration bends the curve so fast moves go much further. Off = steady.")
+                    .help(scroll ? "Like a mouse wheel on the Mac: slow turns scroll evenly, fast spins go much further. Default 1.00 (double-click to get it back), Off = steady."
+                          : "Sensitivity sets slow, precise moves. Acceleration bends the curve so fast moves go much further. Off = steady.")
                     Toggle("Invert direction", isOn: Binding(get: { a.invert == true }, set: { v in
                         var b = a; b.invert = v ? true : nil; model.set(b, for: control)
                     }))
@@ -1682,7 +1690,7 @@ struct AssignmentEditor: View {
             HDRSpots(model: model, keys: [(a.step ?? -1) < 0 ? "left" : "right"])
             accessibilityLink
         case .mouseScroll:
-            Text("Scrolls like a mouse wheel wherever the pointer is. Sensitivity sets how far.")
+            Text("Scrolls like a mouse wheel wherever the pointer is. Sensitivity sets how far a slow turn goes, Acceleration how much further a fast spin goes (default like a mouse wheel on the Mac).")
                 .font(.caption).foregroundStyle(Theme.text2)
             accessibilityLink
         case .screenDrag, .screenClick:

@@ -102,6 +102,11 @@ acceleration 2, upstream's tuned values).
   the gap between bursts (mean + 2.5 x deviation) and the replay waits at least that long; Smoothing is now the
   least delay. A burst that comes after the replay caught up glides on from where the pointer is (no jump).
 
+- custom.12 (nana: "add acceleration for the mouse wheel, default like a Logitech mouse"): Mouse scroll
+  accelerates by turning speed (turns a second, ring 300 counts, knob 4096), not report size: below 0.4 turn/s
+  steady, above x (speed / 0.4) ^ a, at most 20x. Default a = 1 (nil); 0 = off. A guess at how the Mac
+  accelerates a mouse wheel, to tune by feel.
+
 ## Build and install on the Mac
 
 Needs Xcode Command Line Tools and, once, the self-signed certificate "Panel Hub Local Signing"

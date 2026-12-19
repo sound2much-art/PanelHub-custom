@@ -699,6 +699,28 @@ struct Mapper {
     private var scrollRest: [String: Double] = [:]
     /// A knob gives ~4096 counts a turn, a ring ~300: knobs scroll this much per count (about the same per turn).
     static let knobScrollFactor = 0.075
+    /// Mouse scroll's turning speed per control (turns a second, smoothed) and when it last moved.
+    private var scrollSpeed: [String: (v: Double, at: Date)] = [:]
+    /// Mouse scroll acceleration when none is set: like a mouse wheel on the Mac (nana: Logitech's feel).
+    static let scrollAccelerationDefault = 1.0
+    /// Turns a second below which Mouse scroll isn't accelerated (a slow, notch-by-notch turn).
+    static let scrollAccelFloor = 0.4
+
+    /// Mouse scroll's acceleration, from turning speed like a mouse wheel on the Mac (not report size, which
+    /// differs between rings and knobs): slow turns scroll a steady amount per count, faster ones
+    /// (speed / floor) ^ a times more, at most 20x. 0 = off.
+    mutating func scrollGain(_ c: Control, _ u: Double, _ acceleration: Double?) -> Double {
+        let perTurn: Double
+        if case .knob = c { perTurn = 4096 } else { perTurn = 300 }
+        let last = scrollSpeed[c.key]
+        let gap = last.map { eventTime.timeIntervalSince($0.at) } ?? 1
+        let v = abs(u) / perTurn / min(0.1, max(0.004, gap))
+        let speed = gap < 0.2 ? ((last?.v ?? v) + v) / 2 : v  // smoothed over reports while turning
+        scrollSpeed[c.key] = (speed, eventTime)
+        let a = acceleration ?? Self.scrollAccelerationDefault
+        guard a > 0.01 else { return 1 }
+        return min(20, max(1, pow(speed / Self.scrollAccelFloor, a)))
+    }
     /// Points per ball count at pointer speed 1, pixels per ring count at scroll speed 1 (~300 counts a turn).
     /// First guesses: tuned by feel with the sliders.
     static let pointerPoints = 1.5, scrollPixels = 4.0, pointerAccelerationDefault = 0.5
@@ -1137,7 +1159,8 @@ struct Mapper {
             if a.type == .mouseScroll {  // custom build: scroll wherever the pointer is
                 var perCount = Self.scrollPixels
                 if case .knob = c { perCount *= Self.knobScrollFactor }
-                let total = (scrollRest[c.key] ?? 0) + u * perCount * (a.sensitivity ?? 1) * Self.boost(u, a.acceleration) * sign * fine
+                let gain = scrollGain(c, u, a.acceleration)
+                let total = (scrollRest[c.key] ?? 0) + u * perCount * (a.sensitivity ?? 1) * gain * sign * fine
                 let whole = total.rounded(.towardZero)
                 scrollRest[c.key] = total - whole
                 if whole != 0 { mouseActions.append(.scroll(Int(whole))) }

@@ -699,6 +699,14 @@ check(hdrRun(.move(.knob(1), knobStep * 10)) == [hdrRight6, .drag(x: 200, y: 300
 check(hdrRun(.move(.knob(1), knobStep * 10), after: 4) == [hdrRight6, .drag(x: 200, y: 300, dx: 1, dy: 0)], "a new turn checks the end again")
 check(hdrRun(.move(.ring(0), 5)) == [.scroll(Int(5 * Mapper.scrollPixels))], "ring: Mouse scroll")
 check(hdrRun(.move(.knob(3), knobStep * 10)) == [.scroll(-3)], "knob: Mouse scroll, inverted")
+// Mouse scroll accelerates by turning speed (default on, like a mouse wheel): a fast spin goes much further
+let spin = (0..<4).map { _ in hdrRun(.move(.ring(0), 5), after: 0.005) }
+func scrolled(_ a: [MouseAction]) -> Int { if case .scroll(let px)? = a.first { return px } else { return 0 } }
+check(spin[0] == [.scroll(20)] && scrolled(spin[3]) > 100, "fast spin accelerates: \(spin)")
+var steadyScroll = Assignment(type: .mouseScroll); steadyScroll.acceleration = 0
+hdrProfile.layouts["default"]?.controls["ring 1"] = steadyScroll
+let steadySpin = (0..<4).map { _ in hdrRun(.move(.ring(1), 5), after: 0.005) }
+check(steadySpin.allSatisfy { $0 == [.scroll(20)] }, "acceleration 0: steady: \(steadySpin)")
 
 if failures > 0 { print("\(failures) test(s) failed"); exit(1) }
 print("tests ok")
