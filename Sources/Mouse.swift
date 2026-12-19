@@ -171,10 +171,11 @@ enum MouseSender {
     // MARK: Spots in the app's window (Drag / Click on screen)
     // Like Tangent's Warp Engine: Resolve gives panels no HDR palette, so the panel works its on-screen controls.
     // A drag presses the mouse on the spot, follows the control, lets go 0.3 s after the last move and puts
-    // the pointer back where it was. Only while the spot's app is in front, so nothing else gets clicked.
+    // the pointer back where it was. The spot's app is brought to the front first, so nothing else gets clicked.
 
     /// The app the spots belong to (the preset's app). App sets it before spot actions.
     static var spotApp: NSRunningApplication?
+    private static var activatedAt = Date.distantPast
     private static var grab: (spot: CGPoint, at: CGPoint, home: CGPoint)?
     private static var grabEnd: DispatchWorkItem?
     private static let grabHold = 0.3
@@ -193,9 +194,16 @@ enum MouseSender {
         return best
     }
 
-    /// Where a spot is on screen now; nil unless its app is in front and the spot is inside its window.
+    /// Where a spot is on screen now; nil unless the spot is inside its app's main window. The app comes to the
+    /// front first (Mapping or another app may be in front while you use the panel), so the clicks reach it.
     private static func screenPoint(_ x: Double, _ y: Double) -> CGPoint? {
-        guard let app = spotApp, app.isActive, let w = mainWindow(of: app.processIdentifier) else { return nil }
+        guard let app = spotApp, !app.isTerminated else { return nil }
+        if !app.isActive, Date().timeIntervalSince(activatedAt) > 1 {
+            activatedAt = Date()
+            app.activate(options: [])
+            usleep(150_000)  // let its window come up before clicking (no run loop here: panel input would re-enter)
+        }
+        guard let w = mainWindow(of: app.processIdentifier) else { return nil }
         let p = CGPoint(x: w.minX + x, y: w.minY + y)
         return w.contains(p) ? p : nil
     }

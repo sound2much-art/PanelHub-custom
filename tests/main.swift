@@ -620,9 +620,23 @@ check(layers.shift2Held == 1 && layers.assignment(.button(20), layout: layersLay
       && layers.leds(profile: layersProfile, mode: nil) & (1 << 5) != 0 && layers.leds(profile: layersProfile, mode: nil) & (1 << 1) == 0,
       "Shift 2 on: its layer, ◢ lit, USER not")
 layersPress(22)
-check(layers.assignment(.button(20), layout: layersLayout)?.mouse == 2, "both on: Shift 2 wins")
+check(layers.shiftHeld == 1 && layers.shift2Held == 0 && layers.assignment(.button(20), layout: layersLayout)?.mouse == 1, "Shift pressed last: Shift 2 off")
 layersPress(25)
-check(layers.shift2Held == 0 && layers.assignment(.button(20), layout: layersLayout)?.mouse == 1, "Shift 2 off, Shift on: Shift layer")
+check(layers.shift2Held == 1 && layers.shiftHeld == 0 && layers.assignment(.button(20), layout: layersLayout)?.mouse == 2, "Shift 2 pressed last: Shift off")
+layersPress(25)
+check(layers.shift2Held == 0 && layers.shiftHeld == 0 && layers.assignment(.button(20), layout: layersLayout)?.mouse == nil, "Shift 2 again: both off")
+// Custom build: lights chosen per button
+layersProfile.lights = ["button 25": "shift1", "button 30": "toggle", "button 31": "off"]
+layersPress(22)
+var lit = layers.leds(profile: layersProfile, mode: nil)
+check(lit & (1 << 5) != 0 && lit & (1 << 1) != 0, "◢ set to light with Shift 1")
+layersPress(30)
+check(layers.leds(profile: layersProfile, mode: nil) & (1 << 9) != 0, "VIEWER toggled on")
+layersPress(30)
+check(layers.leds(profile: layersProfile, mode: nil) & (1 << 9) == 0, "VIEWER toggled off")
+_ = layers.handle(.button(31, pressed: true), profile: layersProfile, mode: nil, controls: nil)
+check(layers.leds(profile: layersProfile, mode: nil) & (1 << 10) == 0, "CURSOR set to off stays dark while pressed")
+_ = layers.handle(.button(31, pressed: false), profile: layersProfile, mode: nil, controls: nil)
 
 // custom.6's bank-2 "Shift 2" buttons become Shift 2, bank 2 becomes the Shift 2 layer
 var oldShift2 = Assignment(type: .bank, title: "Shift 2", bank: 2); oldShift2.hold = true
@@ -635,13 +649,15 @@ check(migratedLayout.controls["button 23"]?.type == .shift && migratedLayout.con
       && migratedLayout.controls["button 23"]?.toggle == nil && migratedLayout.shift2?["knob 3"]?.type == .click && migratedLayout.banks == nil,
       "custom.6 Shift 2 migrated: \(migratedLayout)")
 
-// Custom build: HDR palette. Exposure knobs show their zones first (once), Global needs none, page buttons always click.
+// Custom build: HDR palette. An exposure knob banks to its zone when it isn't showing (running into the end when
+// the place is unknown), then drags the Exp under its wheel; Global needs no banking; bank buttons click once.
 var hdrShadow = Assignment(type: .hdrExposure); hdrShadow.zone = 2
 var hdrHighlight = Assignment(type: .hdrExposure); hdrHighlight.zone = 4
 var hdrGlobal = Assignment(type: .hdrExposure); hdrGlobal.zone = 6
+var hdrBlack = Assignment(type: .hdrExposure); hdrBlack.zone = 0
 var hdrProfile = Profile(app: "DaVinci Resolve", layouts: ["default": Layout(controls: [
-    "knob 0": hdrShadow, "knob 1": hdrHighlight, "knob 2": hdrGlobal,
-    "button 40": Assignment(type: .hdrZones, step: 1),
+    "knob 0": hdrShadow, "knob 1": hdrHighlight, "knob 2": hdrGlobal, "knob 4": hdrBlack,
+    "button 40": Assignment(type: .hdrZones, step: 1), "button 41": Assignment(type: .hdrZones, step: -1),
     "ring 0": Assignment(type: .mouseScroll), "knob 3": Assignment(type: .mouseScroll, invert: true),
 ])])
 hdrProfile.hdrSpots = ["left": [10, 10], "right": [20, 10], "exp1": [100, 300], "exp2": [200, 300], "exp3": [300, 300], "global": [400, 300]]
@@ -652,11 +668,17 @@ func hdrRun(_ e: PanelEvent) -> [MouseAction] {
     return hdr.mouseActions
 }
 let knobStep = Int(PanelReport.knobStep)
-check(hdrRun(.move(.knob(0), knobStep * 10)) == [.clickAt(x: 10, y: 10, count: Mapper.hdrArrowClicks), .drag(x: 300, y: 300, dx: 1, dy: 0)], "Shadow: left zones, then its Exp (right wheel)")
-check(hdrRun(.move(.knob(0), knobStep * 10)) == [.drag(x: 300, y: 300, dx: 1, dy: 0)], "Shadow again: zones already showing")
-check(hdrRun(.move(.knob(1), -knobStep * 10)) == [.clickAt(x: 20, y: 10, count: Mapper.hdrArrowClicks), .drag(x: 200, y: 300, dx: -1, dy: 0)], "Highlight: right zones, middle wheel")
-check(hdrRun(.move(.knob(2), knobStep * 10)) == [.drag(x: 400, y: 300, dx: 1, dy: 0)], "Global: no paging")
-check(hdrRun(.button(40, pressed: true)) == [.clickAt(x: 20, y: 10, count: Mapper.hdrArrowClicks)] && hdr.hdrPage == 1, "zones button always clicks")
+let hdrLeft6 = MouseAction.clickAt(x: 10, y: 10, count: Mapper.hdrArrowClicks)
+check(hdrRun(.move(.knob(0), knobStep * 10)) == [hdrLeft6, .drag(x: 300, y: 300, dx: 1, dy: 0)] && hdr.hdrOffset == 0, "Shadow, place unknown: bank to the left end, right wheel")
+check(hdrRun(.move(.knob(0), knobStep * 10)) == [.drag(x: 300, y: 300, dx: 1, dy: 0)], "Shadow again: showing")
+check(hdrRun(.move(.knob(1), -knobStep * 10)) == [.clickAt(x: 20, y: 10, count: 2), .drag(x: 300, y: 300, dx: -1, dy: 0)] && hdr.hdrOffset == 2, "Highlight: bank right twice, right wheel")
+check(hdrRun(.move(.knob(2), knobStep * 10)) == [.drag(x: 400, y: 300, dx: 1, dy: 0)], "Global: no banking")
+check(hdrRun(.button(41, pressed: true)) == [.clickAt(x: 10, y: 10, count: 1)] && hdr.hdrOffset == 1, "Bank left: one click")
+check(hdrRun(.move(.knob(0), knobStep * 10)) == [.drag(x: 200, y: 300, dx: 1, dy: 0)], "Shadow now on the middle wheel")
+hdrProfile.hdrStep = 3
+hdr = Mapper()
+check(hdrRun(.move(.knob(1), knobStep * 10)) == [.clickAt(x: 20, y: 10, count: Mapper.hdrArrowClicks), .drag(x: 200, y: 300, dx: 1, dy: 0)], "3 zones a click: Highlight on the middle wheel")
+check(hdrRun(.move(.knob(4), knobStep * 10)) == [.clickAt(x: 10, y: 10, count: 1), .drag(x: 100, y: 300, dx: 1, dy: 0)], "3 zones a click: Black one click left")
 check(hdrRun(.move(.ring(0), 5)) == [.scroll(Int(5 * Mapper.scrollPixels))], "ring: Mouse scroll")
 check(hdrRun(.move(.knob(3), knobStep * 10)) == [.scroll(-3)], "knob: Mouse scroll, inverted")
 

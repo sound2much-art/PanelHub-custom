@@ -79,6 +79,12 @@ acceleration 2, upstream's tuned values).
   its own option for rings and knobs (the Mouse ball's Ring scroll is gone from the UI). Slider values in
   Mapping can be clicked and typed (NumberField).
 
+- custom.8 (nana): Shift and Shift 2 are never on together (the last pressed wins). "Light" per LED button
+  (`Profile.lights`: automatic, off, on, while pressed, toggle, with Shift 1 / Shift 2). HDR: "HDR bank left /
+  right" buttons click the arrow once; exposure knobs track which zone is on which wheel (`Mapper.hdrOffset`,
+  `Profile.hdrStep` = zones per click) and bank to their zone when needed; each control shows only the spots
+  it needs. Spot actions bring the app to the front first.
+
 ## Build and install on the Mac
 
 Needs Xcode Command Line Tools and, once, the self-signed certificate "Panel Hub Local Signing"

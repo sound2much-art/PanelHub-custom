@@ -505,6 +505,11 @@ struct Profile: Codable, Equatable {
     /// "exp1" / "exp2" / "exp3" (Exp of the three wheels shown, left to right), "global" (Global Exp).
     /// [x, y] points from the top-left of Resolve's main window.
     var hdrSpots: [String: [Double]]? = nil
+    /// Custom build: how many zones one click on an HDR bank arrow moves (1, or 3 for a page). nil = 1.
+    var hdrStep: Int? = nil
+    /// Custom build: a light per LED button, overriding the automatic one: "off", "on", "held" (while pressed),
+    /// "toggle" (on / off with each press), "shift1", "shift2" (while that Shift is on). Key: "button n".
+    var lights: [String: String]? = nil
 
     static let element = "element"
     var isElement: Bool { panel == Self.element }
@@ -628,8 +633,11 @@ struct Profile: Codable, Equatable {
 struct Mapper {
     var shiftHeld = 0     // count of held shift buttons
     var shift2Held = 0    // custom build: count of held Shift 2 buttons
-    /// Custom build: which three HDR zones Resolve shows, as far as we know (0 left three, 1 right three).
-    var hdrPage: Int?
+    /// Custom build: the HDR zone in the first of the three wheels Resolve shows (0 Black ... 3 Light), as far as
+    /// we know: our bank clicks move it; nil until a knob or button has put it somewhere known.
+    var hdrOffset: Int?
+    /// Custom build: buttons whose light is "on / off with each press" and on now.
+    private(set) var lightToggled: Set<Int> = []
     var fineHeld = 0
     static let fineFactor = 0.25, wheelSpeedDefault = 2.0
     /// Speed buttons that are on: wheel (0...2, -1 = all wheels) -> factor for its ball and ring.
@@ -802,12 +810,44 @@ struct Mapper {
     /// Custom build: Resolve's HDR palette shows three zones; pressing its bank arrow enough times always ends at
     /// the left three (Black, Dark, Shadow) or the right three (Light, Highlight, Specular), wherever it was.
     static let hdrArrowClicks = 6
-    mutating func showHDRZones(_ page: Int, profile: Profile, force: Bool) {
-        guard force || hdrPage != page, let s = profile.hdrSpots?[page == 0 ? "left" : "right"], s.count == 2 else { return }
-        mouseActions.append(.clickAt(x: s[0], y: s[1], count: Self.hdrArrowClicks))
-        hdrPage = page
+    /// Highest zone that can be in the first wheel (6 zones, 3 shown).
+    static let hdrMaxOffset = 3
+    /// Click a bank arrow (-1 left, +1 right) `count` times; the zones shown move `hdrStep` per click (Profile).
+    mutating func bankHDR(_ direction: Int, count: Int, profile: Profile) {
+        guard count > 0, let s = profile.hdrSpots?[direction < 0 ? "left" : "right"], s.count == 2 else { return }
+        mouseActions.append(.clickAt(x: s[0], y: s[1], count: count))
+        let step = max(1, profile.hdrStep ?? 1)
+        if count >= Self.hdrArrowClicks { hdrOffset = direction < 0 ? 0 : Self.hdrMaxOffset }  // ran into the end: known
+        else if let o = hdrOffset { hdrOffset = min(Self.hdrMaxOffset, max(0, o + direction * step * count)) }
+    }
+    /// Bank so zone z (0...5) is on one of the three wheels; returns its wheel (1...3).
+    mutating func showHDRZone(_ z: Int, profile: Profile) -> Int {
+        let step = max(1, profile.hdrStep ?? 1)
+        guard let o = hdrOffset else {  // unknown: run into the nearer end
+            bankHDR(z < 3 ? -1 : 1, count: Self.hdrArrowClicks, profile: profile)
+            return z - (hdrOffset ?? 0) + 1
+        }
+        if z < o { bankHDR(-1, count: (o - z + step - 1) / step, profile: profile) }
+        else if z > o + 2 { bankHDR(1, count: (z - o - 2 + step - 1) / step, profile: profile) }
+        return min(3, max(1, z - (hdrOffset ?? o) + 1))
     }
     static let hdrZoneNames = ["Black", "Dark", "Shadow", "Light", "Highlight", "Specular", "Global"]
+
+    /// Custom build: a button's chosen light (Profile.lights).
+    func light(_ mode: String, button: Int) -> Bool {
+        switch mode {
+        case "on": return true
+        case "held": return pressed.contains(button)
+        case "toggle": return lightToggled.contains(button)
+        case "shift1": return shiftHeld > 0
+        case "shift2": return shift2Held > 0
+        default: return false
+        }
+    }
+    static let lightModes: [(id: String?, name: String)] = [
+        (nil, "Automatic"), ("off", "Off"), ("on", "Always on"), ("held", "While pressed"),
+        ("toggle", "On / off with each press"), ("shift1", "While Shift 1 is on"), ("shift2", "While Shift 2 is on"),
+    ]
 
     /// Custom build: banks as they were before a held bank button was pressed, by button.
     private var bankSaved: [Int: (banks: [String: Int], all: [String: Int])] = [:]
@@ -835,6 +875,10 @@ struct Mapper {
                 || (a?.type == .modifier && heldModifiers[button] != nil)
             let bankOn = a.map { ($0.toggle == true || $0.hold == true) && bankIsOn($0, button: button) } ?? false  // custom build
             let shiftOn = a.map { $0.type == .shift && ($0.layer == 2 ? shift2Held : shiftHeld) > 0 } ?? false
+            if let mode = profile.lights?[Control.button(button).key] {  // custom build: the light chosen in Mapping
+                if light(mode, button: button) { mask |= 1 << UInt64(bit) }
+                continue
+            }
             if on || bankOn || shiftOn { mask |= 1 << UInt64(bit) }
         }
         return mask
@@ -930,6 +974,7 @@ struct Mapper {
         switch event {
         case .button(let i, let pressed):
             if pressed { self.pressed.insert(i) } else { self.pressed.remove(i) }
+            if pressed, profile.lights?[Control.button(i).key] == "toggle" { lightToggled.formSymmetricDifference([i]) }
             // shift/fine look at the normal layer so releasing works even while shifted
             if let a = layout.lookup(Control.button(i).key, bank: bank(of: .button(i), layout: layout), shifted: false),
                a.type == .shift || a.type == .fine {
@@ -937,7 +982,10 @@ struct Mapper {
                     if a.toggle == true { if pressed { n = n > 0 ? 0 : 1 } }
                     else { n = max(0, n + (pressed ? 1 : -1)) }
                 }
-                if a.type == .shift { if a.layer == 2 { change(&shift2Held) } else { change(&shiftHeld) } } else { change(&fineHeld) }
+                if a.type == .shift {  // custom build: Shift and Shift 2 never both on; the last one pressed wins
+                    if a.layer == 2 { change(&shift2Held); if pressed, shift2Held > 0 { shiftHeld = 0 } }
+                    else { change(&shiftHeld); if pressed, shiftHeld > 0 { shift2Held = 0 } }
+                } else { change(&fineHeld) }
                 return []
             }
             if pressed { held[i] = assignment(.button(i)) }
@@ -993,8 +1041,8 @@ struct Mapper {
                 if pressed, let s = a.spot, s.count == 2 { mouseActions.append(.clickAt(x: s[0], y: s[1], count: 1)) }
                 return []
             }
-            if a.type == .hdrZones {  // custom build: show Resolve's left or right three HDR zones
-                if pressed { showHDRZones(a.step ?? -1 < 0 ? 0 : 1, profile: profile, force: true) }
+            if a.type == .hdrZones {  // custom build: Resolve's HDR bank left / right arrow, one click
+                if pressed { bankHDR((a.step ?? -1) < 0 ? -1 : 1, count: 1, profile: profile) }
                 return []
             }
             if a.type == .speed {
@@ -1060,9 +1108,11 @@ struct Mapper {
             }
             if a.type == .hdrExposure {  // custom build: drag that zone's Exp, showing its three zones first
                 let z = min(6, max(0, a.zone ?? 0))
-                let key = z == 6 ? "global" : "exp\(z % 3 + 1)"
-                guard let s = profile.hdrSpots?[key], s.count == 2 else { return [] }
-                if z < 6 { showHDRZones(z / 3, profile: profile, force: false) }
+                if z < 6 {  // its wheel's Exp; bank first if its zone isn't showing
+                    guard (1...3).allSatisfy({ profile.hdrSpots?["exp\($0)"]?.count == 2 }) else { return [] }
+                }
+                let wheel = z == 6 ? 0 : showHDRZone(z, profile: profile)
+                guard let s = profile.hdrSpots?[z == 6 ? "global" : "exp\(wheel)"], s.count == 2 else { return [] }
                 let d = u * Self.dragPoints(c) * (a.sensitivity ?? 1) * Self.boost(u, a.acceleration) * sign * fine
                 mouseActions.append(.drag(x: s[0], y: s[1], dx: d, dy: 0))
                 return []
