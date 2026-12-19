@@ -679,7 +679,7 @@ check(hdrRun(.move(.knob(1), -knobStep * 10)) == [hdrRight6, .drag(x: 200, y: 30
 check(hdrRun(.move(.knob(2), knobStep * 10)) == [.drag(x: 400, y: 300, dx: 1, dy: 0)], "Global: no banking")
 check(hdrRun(.button(41, pressed: true)) == [.clickAt(x: 10, y: 10, count: 1)], "Bank left: one click")
 check(hdrRun(.move(.knob(1), knobStep * 10)) == [hdrRight6, .drag(x: 200, y: 300, dx: 1, dy: 0)], "Highlight after banking left: back to the right end")
-check(hdrRun(.move(.knob(1), knobStep * 10), after: 2) == [hdrRight6, .drag(x: 200, y: 300, dx: 1, dy: 0)], "a new turn checks the end again")
+check(hdrRun(.move(.knob(1), knobStep * 10), after: 4) == [hdrRight6, .drag(x: 200, y: 300, dx: 1, dy: 0)], "a new turn checks the end again")
 check(hdrRun(.move(.ring(0), 5)) == [.scroll(Int(5 * Mapper.scrollPixels))], "ring: Mouse scroll")
 check(hdrRun(.move(.knob(3), knobStep * 10)) == [.scroll(-3)], "knob: Mouse scroll, inverted")
 

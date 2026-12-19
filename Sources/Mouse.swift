@@ -5,6 +5,10 @@ import AppKit
 /// also for the Mac's own mouse, trackpad and keyboard. Same permission as KeySender (Accessibility).
 enum MouseSender {
     private static let source = CGEventSource(stateID: .hidSystemState)
+    /// Marks the mouse events Panel Hub posts, so picking a spot ignores its own clicks (eventSourceUserData).
+    static let tag: Int64 = 0x5048_4355
+    /// Whether a mouse event came from Panel Hub, not from a hand on a mouse.
+    static func isOurs(_ e: CGEvent) -> Bool { e.getIntegerValueField(.eventSourceUserData) == tag }
     /// Mouse buttons we hold down now (0 left, 1 right, 2 middle).
     private static var down: Set<Int> = []
     /// Modifier bits each panel ("micro", "element") holds; the Mac gets all of them.
@@ -152,6 +156,7 @@ enum MouseSender {
         guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: to, mouseButton: cg) else { return }
         e.setIntegerValueField(.mouseEventDeltaX, value: Int64(step.x))
         e.setIntegerValueField(.mouseEventDeltaY, value: Int64(step.y))
+        e.setIntegerValueField(.eventSourceUserData, value: tag)
         e.flags = flags
         e.post(tap: .cghidEventTap)
     }
@@ -170,15 +175,21 @@ enum MouseSender {
 
     // MARK: Spots in the app's window (Drag / Click on screen)
     // Like Tangent's Warp Engine: Resolve gives panels no HDR palette, so the panel works its on-screen controls.
-    // A drag presses the mouse on the spot, follows the control, lets go 0.3 s after the last move and puts
-    // the pointer back where it was. The spot's app is brought to the front first, so nothing else gets clicked.
+    // A drag presses the mouse on the spot, follows the control, lets go as soon as the control stops (grabHold)
+    // and puts the pointer back where it was. The spot's app is brought to the front first, so nothing else gets
+    // clicked. Moves go out at most `dragRate` times a second: a knob reports far more often, and Resolve redraws
+    // for each move, so it fell behind and the value kept going after the knob stopped.
 
     /// The app the spots belong to (the preset's app). App sets it before spot actions.
     static var spotApp: NSRunningApplication?
     private static var activatedAt = Date.distantPast
-    private static var grab: (spot: CGPoint, at: CGPoint, home: CGPoint)?
+    private static var grab: (spot: CGPoint, at: CGPoint, sent: CGPoint, home: CGPoint)?
     private static var grabEnd: DispatchWorkItem?
-    private static let grabHold = 0.3
+    /// Seconds without a move that end a drag (the knob stopped). A turning knob reports every few ms.
+    private static let grabHold = 0.15
+    private static let dragRate = 60.0
+    private static var dragSentAt: TimeInterval = 0
+    private static var dragFlushPending = false
 
     /// An app's main window (its largest normal window), in screen points from the top-left.
     static func mainWindow(of pid: pid_t) -> CGRect? {
@@ -213,6 +224,7 @@ enum MouseSender {
         if type == .leftMouseDown || type == .leftMouseUp { e.setIntegerValueField(.mouseEventClickState, value: 1) }
         e.setIntegerValueField(.mouseEventDeltaX, value: delta.0)
         e.setIntegerValueField(.mouseEventDeltaY, value: delta.1)
+        e.setIntegerValueField(.eventSourceUserData, value: tag)
         e.flags = flags
         e.post(tap: .cghidEventTap)
     }
@@ -226,24 +238,38 @@ enum MouseSender {
             let home = location
             send(.mouseMoved, at: p)
             send(.leftMouseDown, at: p)
-            grab = (spot, p, home)
+            grab = (spot, p, p, home)
         }
         guard var g = grab else { return }
-        let to = CGPoint(x: g.at.x + dx, y: g.at.y + dy)
-        let delta = (Int64(to.x.rounded()) - Int64(g.at.x.rounded()), Int64(to.y.rounded()) - Int64(g.at.y.rounded()))
-        g.at = to
+        g.at = CGPoint(x: g.at.x + dx, y: g.at.y + dy)
         grab = g
-        send(.leftMouseDragged, at: to, delta: delta)
+        let wait = 1 / dragRate - (ProcessInfo.processInfo.systemUptime - dragSentAt)
+        if wait <= 0 { flushDrag() }
+        else if !dragFlushPending {
+            dragFlushPending = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { dragFlushPending = false; flushDrag() }
+        }
         grabEnd?.cancel()
         let w = DispatchWorkItem { letGo() }
         grabEnd = w
         DispatchQueue.main.asyncAfter(deadline: .now() + grabHold, execute: w)
     }
 
+    /// Send the drag's latest position, if it moved since the last one sent.
+    private static func flushDrag() {
+        guard var g = grab, g.at != g.sent else { return }
+        let delta = (Int64(g.at.x.rounded()) - Int64(g.sent.x.rounded()), Int64(g.at.y.rounded()) - Int64(g.sent.y.rounded()))
+        send(.leftMouseDragged, at: g.at, delta: delta)
+        g.sent = g.at
+        grab = g
+        dragSentAt = ProcessInfo.processInfo.systemUptime
+    }
+
     /// Let go of a drag and put the pointer back.
     private static func letGo() {
         grabEnd?.cancel()
         grabEnd = nil
+        flushDrag()
         guard let g = grab else { return }
         grab = nil
         send(.leftMouseUp, at: g.at)
@@ -289,6 +315,7 @@ enum MouseSender {
         guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: cg) else { return }
         e.setIntegerValueField(.mouseEventClickState, value: Int64(lastClick?.button == b ? lastClick?.count ?? 1 : 1))
         if b == 2 { e.setIntegerValueField(.mouseEventButtonNumber, value: 2) }
+        e.setIntegerValueField(.eventSourceUserData, value: tag)
         e.flags = flags
         e.post(tap: .cghidEventTap)
     }
@@ -297,6 +324,7 @@ enum MouseSender {
     private static func scroll(_ px: Int) {
         guard let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1,
                               wheel1: Int32(clamping: -px), wheel2: 0, wheel3: 0) else { return }
+        e.setIntegerValueField(.eventSourceUserData, value: tag)
         e.flags = flags
         e.post(tap: .cghidEventTap)
     }

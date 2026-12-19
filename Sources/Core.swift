@@ -833,7 +833,7 @@ struct Mapper {
         return s?.count == 2 ? s : nil
     }
     /// A pause this long ends an HDR knob turn: the next turn banks to its zone's end again.
-    static let hdrGesture = 0.7
+    static let hdrGesture = 3.0
     private var hdrLastMove = Date.distantPast
     /// Time of the event being handled (handle's `now`), for run().
     private var eventTime = Date()

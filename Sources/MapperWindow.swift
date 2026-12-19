@@ -295,8 +295,9 @@ final class MapperModel: ObservableObject {
         }
     }
 
-    /// The next click in the app's main window, as [x, y] from its top-left, goes to `save`.
-    func pickSpot(id: String, save: @escaping ([Double]) -> Void) {
+    /// The next click in the app's main window, as [x, y] from its top-left, goes to `save`. Clicks Panel Hub
+    /// posts itself (banking Resolve to the wheel first) and clicks in the first `after` seconds don't count.
+    func pickSpot(id: String, after: TimeInterval = 0, save: @escaping ([Double]) -> Void) {
         cancelPick()
         guard let running = AppMenus.running(profile ?? Profile(app: app, layouts: [:])) else {
             pickNote = "Start \(app) first."
@@ -305,8 +306,10 @@ final class MapperModel: ObservableObject {
         pickNote = nil
         picking = id
         let pid = running.processIdentifier
+        let ready = Date().addingTimeInterval(after)
         pickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
-            guard let self, self.picking != nil, let p = e.cgEvent?.location else { return }
+            guard let self, self.picking != nil, Date() >= ready, let ce = e.cgEvent, !MouseSender.isOurs(ce) else { return }
+            let p = ce.location
             guard let w = MouseSender.mainWindow(of: pid), w.contains(p) else {
                 self.pickNote = "That wasn't in \(self.app)'s main window. Click the control there."
                 return
@@ -317,7 +320,7 @@ final class MapperModel: ObservableObject {
         }
         let t = DispatchWorkItem { [weak self] in self?.cancelPick() }
         pickTimeout = t
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: t)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30 + after, execute: t)
     }
 
     func cancelPick() {
@@ -1821,13 +1824,15 @@ struct AssignmentEditor: View {
 struct HDRSpots: View {
     @ObservedObject var model: MapperModel
 
-    /// Picking a zone's Exp: bank Resolve to that zone's end first (where the knob will find it).
-    private func bankHome(_ key: String) {
+    /// Picking a wheel's Exp: bank Resolve to that wheel's end first (where the knob will find it).
+    /// True if it clicked the arrow (the pick then waits for those clicks to pass).
+    private func bankHome(_ key: String) -> Bool {
         guard key.hasPrefix("zone"), let z = Int(key.dropFirst(4)), z < 6,
               let arrow = model.profile?.hdrSpots?[z < 3 ? "left" : "right"], arrow.count == 2,
-              let app = AppMenus.running(model.profile ?? Profile(app: model.app, layouts: [:])) else { return }
+              let app = AppMenus.running(model.profile ?? Profile(app: model.app, layouts: [:])) else { return false }
         MouseSender.spotApp = app
         MouseSender.post(.clickAt(x: arrow[0], y: arrow[1], count: Mapper.hdrArrowClicks))
+        return true
     }
     /// The spots this control needs: "left", "right", "exp1", "exp2", "exp3", "global".
     let keys: [String]
@@ -1835,10 +1840,23 @@ struct HDRSpots: View {
         switch key {
         case "left": return "Bank left arrow"
         case "right": return "Bank right arrow"
-        case "global": return "Global Exp value"
+        case "global": return "Global: Exp number"
         default:
-            if key.hasPrefix("zone"), let z = Int(key.dropFirst(4)), z < 6 { return Mapper.hdrZoneNames[z] + " wheel's Exp value" }
+            if key.hasPrefix("zone"), let z = Int(key.dropFirst(4)), z < 6 { return Mapper.hdrZoneNames[z] + ": Exp number" }
             return key
+        }
+    }
+    /// What to click in Resolve while picking.
+    static func clickHint(_ key: String) -> String {
+        switch key {
+        case "left": return "Click the bank left arrow in Resolve…"
+        case "right": return "Click the bank right arrow in Resolve…"
+        case "global": return "Click the Exp number under the Global wheel in Resolve…"
+        default:
+            if key.hasPrefix("zone"), let z = Int(key.dropFirst(4)), z < 6 {
+                return "Click the Exp number under the \(Mapper.hdrZoneNames[z]) wheel in Resolve…"
+            }
+            return "Click it in Resolve…"
         }
     }
 
@@ -1852,22 +1870,23 @@ struct HDRSpots: View {
                     Text(Self.title(key)).font(.callout)
                     Spacer()
                     if model.picking == "hdr." + key {
-                        Text("Click it in Resolve…").font(.callout).foregroundStyle(Theme.accent)
+                        Text(Self.clickHint(key)).font(.callout).foregroundStyle(Theme.accent)
                         Button("Cancel") { model.cancelPick() }
                     } else {
                         Image(systemName: picked ? "checkmark.circle.fill" : "circle").foregroundStyle(picked ? Theme.accent : Color.orange)
                         Button(picked ? "Again" : "Pick") {
-                            model.pickSpot(id: "hdr." + key) { spot in
+                            // bank first, then listen: its own arrow clicks once counted as the pick
+                            let banked = bankHome(key)
+                            model.pickSpot(id: "hdr." + key, after: banked ? 0.5 : 0) { spot in
                                 model.edit { p in var d = p.hdrSpots ?? [:]; d[key] = spot; p.hdrSpots = d }
                             }
-                            bankHome(key)
                         }
                     }
                 }
             }
             if let n = model.pickNote { Text(n).font(.caption).foregroundStyle(.orange) }
             Text(keys.contains(where: { $0.hasPrefix("zone") })
-                 ? "Pick the two arrows once (all HDR knobs share them). Then pick this wheel's Exp value: Panel Hub banks Resolve so the wheel shows, and you click its Exp. Pick again if Resolve's layout or window size changes."
+                 ? "Open the HDR palette in Resolve. Pick the two bank arrows once (all HDR knobs share them). Then Pick the Exp number: Resolve moves to the zone that shows this wheel, and you click the Exp number under the wheel. Pick again if Resolve's layout or window size changes."
                  : "Open the HDR palette in Resolve, then pick it. Pick again if Resolve's layout or window size changes.")
                 .font(.caption).foregroundStyle(Theme.text2)
         }

@@ -90,6 +90,13 @@ acceleration 2, upstream's tuned values).
   there (a pause over 0.7 s starts a new turn), so manual banking can't make it drag the wrong wheel. No more
   "zones per click" setting. "Mapping bank": choosing it makes bank 2 if there's only one.
 
+- custom.10 (nana): picking a wheel's Exp no longer saves at once. The pick used to catch Panel Hub's own
+  bank-arrow clicks; now its mouse events carry a tag (eventSourceUserData) the pick ignores, and the pick
+  starts listening after those clicks. Pick text says which number to click. A drag lets go 0.15 s after the
+  control stops (was 0.3 s) and the pointer goes back; drag moves go out at most 60 a second (Resolve fell
+  behind and the value kept moving). An HDR turn ends after 3 s without a move (was 0.7 s), so it banks less.
+  Global via the Offset button isn't possible: that is Resolve's own Blackmagic panel link, not Tangent.
+
 ## Build and install on the Mac
 
 Needs Xcode Command Line Tools and, once, the self-signed certificate "Panel Hub Local Signing"
