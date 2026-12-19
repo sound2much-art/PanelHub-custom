@@ -12,7 +12,12 @@ func hex(_ s: String) -> [UInt8] {
 }
 func cmdAndFields(_ d: Data) -> (UInt32, [UInt32]) {
     let b = [UInt8](d)
-    let words = stride(from: 4, to: b.count, by: 4).map { UInt32(b[$0]) << 24 | UInt32(b[$0+1]) << 16 | UInt32(b[$0+2]) << 8 | UInt32(b[$0+3]) }
+    // Custom build: typed and in steps, Swift 6.3.3 can't type-check the one-line form in reasonable time.
+    let words: [UInt32] = stride(from: 4, to: b.count, by: 4).map { (i: Int) -> UInt32 in
+        let hi: UInt32 = UInt32(b[i]) << 24 | UInt32(b[i + 1]) << 16
+        let lo: UInt32 = UInt32(b[i + 2]) << 8 | UInt32(b[i + 3])
+        return hi | lo
+    }
     return (words[0], Array(words.dropFirst()))
 }
 
