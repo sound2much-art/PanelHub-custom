@@ -46,6 +46,7 @@ acceleration 2, upstream's tuned values).
 - `Sources/About.swift`, menu titles: the name. `Theme.accent` green. Menu bar icon with a plus.
 - `tools/make_icon.swift`, `Resources/AppIcon.icns`: green edge.
 - `build.sh`: builds and installs `Panel Hub Custom.app` (executable PanelHubCustom), never touches Panel Hub.app.
+- `update.sh` (new): download, unpack and install in one command (below).
 - Two upstream expressions (ResolveNav.columns, ResolveAction.all) and one in tests/main.swift split into steps:
   Swift 6.2/6.3 could not type-check them in reasonable time.
 - `Info.plist`: name, bundle ID, executable, version.
@@ -61,6 +62,16 @@ Needs Xcode Command Line Tools and, once, the self-signed certificate "Panel Hub
 cd ~/Documents/"PANEL AI"/PanelHub-custom-main
 zsh ./build.sh install
 ```
+
+Or, to download, unpack and install the newest main in one go:
+
+```
+zsh ~/Documents/"PANEL AI"/update.sh
+```
+
+`update.sh` opens the repo ZIP in the browser (the repo is private; the browser is signed in to GitHub),
+waits for it in ~/Downloads (ZIP, or the folder Safari unpacks), replaces `PANEL AI/PanelHub-custom-main`,
+copies itself to `PANEL AI/update.sh` and runs `build.sh install`. It touches nothing else.
 
 Then allow Panel Hub Custom in System Settings > Privacy & Security > Accessibility.
 
