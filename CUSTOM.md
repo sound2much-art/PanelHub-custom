@@ -1,8 +1,14 @@
-# Custom build of Panel Hub
+# Panel Hub Custom
 
 A personal build of [Panel Hub](https://github.com/Oz-Color/PanelHub) (Oz Color) with three mouse
 features. For private use only: the upstream repository has no license file, so this build is not
 for distribution. Based on upstream 0.5.0 (commit a850237). Version shows as `0.5.0-custom.N`.
+
+It is a separate app, "Panel Hub Custom" (bundle ID `local.panelhub.custom`), installed next to the official
+Panel Hub and never replacing it: own settings, own presets (`~/Library/Application Support/Panel Hub Custom`,
+copied once from the official app's on first launch), green highlights in Mapping, green app icon, a plus on
+the menu bar icon. Only one of the two can hold the panel: Panel Hub Custom offers to quit the official one at
+launch, and its menu has "Switch to Panel Hub (official)".
 
 ## What it adds
 
@@ -12,13 +18,16 @@ Three new things a panel button can do (Mapping window, "Does" menu):
 |---|---|
 | Mouse click | Left, right or middle click at the pointer. Held = mouse button held, so the ball can drag. |
 | Hold modifier keys | Holds ⌃ ⌥ ⇧ ⌘ (any mix) while the button is held, or on/off with each press. Applies to panel clicks and shortcuts and to the Mac's own mouse, trackpad and keyboard (Cmd-click with the real mouse). LED on while held, on buttons that have one. |
-| Mouse pointer | A wheel's ball (default: right, Gain) moves the Mac's pointer and its ring scrolls, while on. On/off with each press by default. Its ball and ring send nothing to the app while on, so the grade can't change. Pointer speed, acceleration, ring scroll speed, scroll direction. Fine and Wheel speed apply. LED on while on. |
+| Mouse pointer | Also set from the ball's own card ("Mouse pointer: Switched by"). A wheel's ball (default: right, Gain) moves the Mac's pointer and its ring scrolls, while on. On/off with each press by default. Its ball and ring send nothing to the app while on, so the grade can't change. Pointer speed, acceleration, ring scroll speed, scroll direction. Fine and Wheel speed apply. LED on while on. |
 
 Safety: every mouse button and modifier key is released when the panel disconnects, on pause, Mac
 sleep, quit, and when the panel switches to another app's preset. If Panel Hub crashes while holding a
 modifier, press and release that key on the keyboard once.
 
-Updates: the in-app update check is off. An official update would replace this build and its features.
+Updates: the in-app update check is off.
+
+Also: rings and knobs in Resolve have a one-click "Make it the transport wheel" (Mf encoder 2, sensitivity 2,
+acceleration 2, upstream's tuned values).
 
 ## Files changed
 
@@ -32,7 +41,14 @@ Updates: the in-app update check is off. An official update would replace this b
   sleep, quit; no overlay label for a pointer wheel.
 - `Sources/MapperWindow.swift`: the three kinds in the Does menu, their editors and labels.
 - `Sources/Updater.swift`: `Updater.enabled = false`.
-- `Info.plist`: version.
+- `Sources/CustomBuild.swift` (new): name, first-launch copy from the official app, quit-official prompt, switch.
+- `Sources/Presets.swift`: own presets folder; no moving of the official app's folders.
+- `Sources/About.swift`, menu titles: the name. `Theme.accent` green. Menu bar icon with a plus.
+- `tools/make_icon.swift`, `Resources/AppIcon.icns`: green edge.
+- `build.sh`: builds and installs `Panel Hub Custom.app` (executable PanelHubCustom), never touches Panel Hub.app.
+- Two upstream expressions (ResolveNav.columns, ResolveAction.all) and one in tests/main.swift split into steps:
+  Swift 6.2/6.3 could not type-check them in reasonable time.
+- `Info.plist`: name, bundle ID, executable, version.
 - `tests/main.swift`: tests for the new kinds.
 - `.github/workflows/build.yml`: tests and compile check on a GitHub-hosted Mac (no signing, no release).
 
@@ -46,7 +62,7 @@ cd ~/Documents/"PANEL AI"/PanelHub-custom-main
 zsh ./build.sh install
 ```
 
-Then allow Panel Hub again in System Settings > Privacy & Security > Accessibility (the signature changed).
+Then allow Panel Hub Custom in System Settings > Privacy & Security > Accessibility.
 
 ## Taking a new upstream release
 
@@ -58,10 +74,7 @@ git merge upstream/main
 
 Conflicts, if any, are in the files above; keep both sides. Then bump the `-custom.N` version.
 
-## Going back to the official Panel Hub
+## Removing it
 
-1. Quit Panel Hub (menu bar icon > Quit).
-2. Install the official DMG: https://github.com/Oz-Color/PanelHub/releases/latest/download/PanelHub.dmg
-3. Presets that use the new kinds may not load in the official version. Restore the Presets folder
-   backed up before installing this build to `~/Library/Application Support/Panel Hub/Presets`, or
-   set those buttons to something else here first.
+Quit Panel Hub Custom, delete `/Applications/Panel Hub Custom.app` and, if wanted,
+`~/Library/Application Support/Panel Hub Custom`. The official Panel Hub was never changed.

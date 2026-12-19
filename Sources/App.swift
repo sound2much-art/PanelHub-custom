@@ -7,6 +7,7 @@ import SwiftUI
 enum Main {
     static func main() {
         let app = NSApplication.shared
+        CustomBuild.prepare()  // custom build: own settings and presets, never two apps on the panel
         let delegate = AppDelegate()
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
@@ -613,16 +614,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// A trackball in its ring: a solid ring band, a gap, then the ball with a small highlight.
     static func icon(color: NSColor?) -> NSImage {
-        let img = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { r in
+        let img = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { full in
             (color ?? .black).set()
+            // Custom build: the ball a little smaller, bottom left, with a plus at the top right.
+            let r = NSRect(x: 0, y: 0, width: 15, height: 15)
             let ring = NSBezierPath(ovalIn: r.insetBy(dx: 0.5, dy: 0.5))
-            ring.append(NSBezierPath(ovalIn: r.insetBy(dx: 3, dy: 3)))   // inner edge of the ring band
+            ring.append(NSBezierPath(ovalIn: r.insetBy(dx: 2.6, dy: 2.6)))   // inner edge of the ring band
             ring.windingRule = .evenOdd
             ring.fill()
-            let ball = NSBezierPath(ovalIn: r.insetBy(dx: 4.6, dy: 4.6))
-            ball.append(NSBezierPath(ovalIn: NSRect(x: 6.4, y: 9.6, width: 2.6, height: 2)))   // highlight, upper left
+            let ball = NSBezierPath(ovalIn: r.insetBy(dx: 3.9, dy: 3.9))
+            ball.append(NSBezierPath(ovalIn: NSRect(x: 5.3, y: 8.0, width: 2.2, height: 1.7)))   // highlight, upper left
             ball.windingRule = .evenOdd
             ball.fill()
+            NSBezierPath(rect: NSRect(x: full.maxX - 5, y: full.maxY - 2.8, width: 5, height: 1.6)).fill()
+            NSBezierPath(rect: NSRect(x: full.maxX - 3.3, y: full.maxY - 4.5, width: 1.6, height: 5)).fill()
             return true
         }
         img.isTemplate = color == nil
@@ -692,13 +697,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                          action: #selector(installStreamDeckPlugin), keyEquivalent: "")
         }
         menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
-        menu.addItem(withTitle: "About Panel Hub", action: #selector(openAbout), keyEquivalent: "")
+        menu.addItem(withTitle: "About \(CustomBuild.name)", action: #selector(openAbout), keyEquivalent: "")
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Panel Hub", action: #selector(quit), keyEquivalent: "q")
+        if CustomBuild.officialInstalled {  // custom build: compare with the official app
+            menu.addItem(withTitle: "Switch to Panel Hub (official)", action: #selector(switchToOfficial), keyEquivalent: "")
+        }
+        menu.addItem(withTitle: "Quit \(CustomBuild.name)", action: #selector(quit), keyEquivalent: "q")
         for item in menu.items where item.action != nil { item.target = self }
     }
 
     @objc private func quit() { NSApp.terminate(nil) }
+    @objc private func switchToOfficial() { CustomBuild.switchToOfficial() }
     @objc private func installStreamDeckPlugin() { StreamDeckPlugin.install() }
     @objc private func toggleOverlay() { Overlay.enabled.toggle() }
     @objc private func toggleElement() { elementSwitch.toggle() }

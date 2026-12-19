@@ -26,7 +26,7 @@ mkdir -p build
 swiftc -O Sources/Core.swift Sources/Element.swift tests/main.swift -o build/tests
 ./build/tests
 
-APP="build/Panel Hub.app"
+APP="build/Panel Hub Custom.app"  # custom build: its own app, next to the official one
 /bin/rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # Universal: one binary for Apple Silicon and Intel Macs.
@@ -34,7 +34,7 @@ for arch in arm64 x86_64; do
   swiftc -O -parse-as-library -target $arch-apple-macos13.0 Sources/*.swift -o build/PanelHub-$arch
   clang -O2 -target $arch-apple-macos13.0 Helpers/TangentHub.c -o build/TangentHub-$arch
 done
-lipo -create build/PanelHub-arm64 build/PanelHub-x86_64 -output "$APP/Contents/MacOS/PanelHub"
+lipo -create build/PanelHub-arm64 build/PanelHub-x86_64 -output "$APP/Contents/MacOS/PanelHubCustom"
 lipo -create build/TangentHub-arm64 build/TangentHub-x86_64 -output "$APP/Contents/MacOS/TangentHub"
 cp Info.plist "$APP/Contents/Info.plist"
 # the Stream Deck plugin's version, so the menu knows when the installed one is older
@@ -61,15 +61,13 @@ codesign --force $OPTS --sign "$SIGN_ID" "$APP"
 echo "Built $APP, signed: $SIGN_ID"
 
 if [ "${1:-}" = "install" ]; then
-  # Quit this app and the old builds it replaces (Tangent Emulator kept the same bundle ID), then install.
-  for id in fr.oz-color.tangentemulator fr.oz-color.blacktangent; do
-    /usr/bin/osascript -e "tell application id \"$id\" to quit" 2>/dev/null || true
-  done
-  for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x PanelHub >/dev/null || pgrep -x TangentEmulator >/dev/null || pgrep -x BlackTangent >/dev/null || break; sleep 0.5; done
-  /bin/rm -rf "/Applications/Panel Hub.app" "/Applications/Tangent Emulator.app" "/Applications/BlackTangent.app"
-  /usr/bin/ditto "$APP" "/Applications/Panel Hub.app"
-  open "/Applications/Panel Hub.app"
-  echo "Installed in /Applications"
+  # Custom build: replace only Panel Hub Custom. The official Panel Hub is never touched.
+  if pgrep -x PanelHubCustom >/dev/null; then /usr/bin/osascript -e 'tell application id "local.panelhub.custom" to quit' 2>/dev/null || true; fi
+  for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x PanelHubCustom >/dev/null || break; sleep 0.5; done
+  /bin/rm -rf "/Applications/Panel Hub Custom.app"
+  /usr/bin/ditto "$APP" "/Applications/Panel Hub Custom.app"
+  open "/Applications/Panel Hub Custom.app"
+  echo "Installed in /Applications as Panel Hub Custom"
 fi
 if [ "${1:-}" = "dmg" ]; then
   /bin/rm -rf build/dmg build/PanelHub.dmg

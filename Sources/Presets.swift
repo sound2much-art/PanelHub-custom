@@ -27,7 +27,7 @@ final class PresetStore: ObservableObject {
 
     static var folder: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Panel Hub/Presets", isDirectory: true)
+            .appendingPathComponent(CustomBuild.supportName + "/Presets", isDirectory: true)  // custom build: own presets
     }
 
     /// The active preset of each app: what the bridge uses.
@@ -73,7 +73,7 @@ final class PresetStore: ObservableObject {
         // Tangent Emulator (the name until 2026-12-01) kept its presets and Resolve pages here: move them once.
         let support = Self.folder.deletingLastPathComponent().deletingLastPathComponent()
         let old = support.appendingPathComponent("Tangent Emulator"), new = support.appendingPathComponent("Panel Hub")
-        if !FileManager.default.fileExists(atPath: new.path) { try? FileManager.default.moveItem(at: old, to: new) }
+        _ = (old, new)  // custom build: never move the official app's folders (CustomBuild copies them once)
         try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
         load()
         migrateFromBlackTangent()

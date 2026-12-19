@@ -10,7 +10,7 @@ enum Theme {
     static let background = Color(red: 0.075, green: 0.08, blue: 0.09)
     static let card = Color(white: 0.115)
     static let cardBorder = Color.white.opacity(0.07)
-    static let accent = Color(red: 0.04, green: 0.52, blue: 1.0)
+    static let accent = Color(red: 0.2, green: 0.84, blue: 0.38)  // custom build: green (official: blue)
     static let text2 = Color.white.opacity(0.55)
 }
 
@@ -1100,6 +1100,39 @@ struct BallEditor: View {
                 .buttonStyle(.link)
             }
         }
+        if !model.element { mouseCard }
+    }
+
+    // MARK: Custom build: this ball as the Mac's mouse pointer
+
+    /// The button that switches this ball to the pointer (normal layer of what Mapping shows), if any.
+    private var pointerButton: Int? {
+        PanelLayout.buttons.first { k in
+            guard let a = model.assignment(.button(k.index)), a.type == .pointer else { return false }
+            return (a.ball ?? Mapper.pointerWheelDefault) == ball
+        }?.index
+    }
+
+    private var mouseCard: some View {
+        Card(title: "Mouse pointer") {
+            Picker("Switched by", selection: Binding<Int>(get: { pointerButton ?? -1 }, set: { i in
+                if let old = pointerButton { model.set(nil, for: .button(old)) }
+                guard i >= 0 else { return }
+                KeySender.askIfNeeded()
+                model.set(Assignment(type: .pointer, ball: ball, acceleration: Mapper.pointerAccelerationDefault, toggle: true), for: .button(i))
+            })) {
+                Text("No button").tag(-1)
+                ForEach(PanelLayout.buttons, id: \.index) { k in
+                    let now = model.assignment(.button(k.index)).flatMap { MapperModel.label($0, controls: model.controls) }
+                    let name = k.label.replacingOccurrences(of: "\n", with: " ")
+                    Text(now.map { name + "  (now: \($0))" } ?? name).tag(k.index)
+                }
+            }
+            Text(pointerButton == nil
+                 ? "Pick a button: pressing it makes this ball move the Mac's pointer and its ring scroll; pressing it again goes back to grading. The button's current action is replaced."
+                 : "Press that button to switch this ball between grading and the pointer. Speed and scrolling: select the button on the drawing.")
+                .font(.caption).foregroundStyle(Theme.text2)
+        }
     }
 
     /// Resolve's wheels are Element Tk encoders: left/right = 3w, up/down = 3w + 1. Keeps sensitivity and invert.
@@ -1188,6 +1221,15 @@ struct AssignmentEditor: View {
                     model.set(b, for: control)
                 } })) {
                 ForEach(kinds, id: \.1) { Text($0.1).tag($0.0) }
+            }
+            // Custom build: the transport wheel (playhead) in one click, for rings and knobs in Resolve.
+            if movement, model.app == "DaVinci Resolve", !(a?.type == .element && a?.panel == "mf" && a?.number == 2) {
+                Button("Make it the transport wheel (moves the playhead)") {
+                    var b = Assignment(type: .element, panel: "mf", number: 2, sensitivity: 2, acceleration: 2)
+                    b.name = "Transport wheel"
+                    model.set(b, for: control)
+                }
+                .buttonStyle(.link)
             }
             if let a, Self.group(a.type) == .reset {
                 Picker("Resets", selection: Binding(get: { a.type }, set: { t in if t != a.type { model.set(Assignment(type: t), for: control) } })) {
@@ -1660,7 +1702,7 @@ final class MapperWindow: NSObject, NSWindowDelegate {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: Self.height(forWidth: 1180)),
                              styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
                              backing: .buffered, defer: false)
-            w.title = "Panel Hub"
+            w.title = CustomBuild.name
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
             w.delegate = self

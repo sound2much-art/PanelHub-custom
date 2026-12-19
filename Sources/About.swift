@@ -31,7 +31,7 @@ struct AboutView: View {
     var body: some View {
         VStack(spacing: 4) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 64, height: 64)
-            Text("Panel Hub").font(.title3).bold()
+            Text(CustomBuild.name).font(.title3).bold()
             Text("Version \(info["CFBundleShortVersionString"] as? String ?? "?")").font(.caption).foregroundStyle(.secondary)
             if let logo = Bundle.main.image(forResource: colorScheme == .dark ? "OzColor-white" : "OzColor-black") {
                 Image(nsImage: logo).resizable().frame(width: 72, height: 72).padding(.top, 12)
@@ -91,14 +91,14 @@ enum MainMenu {
             i.target = target
             return i
         }
-        submenu("Panel Hub", [
-            item("About Panel Hub", about, "", target: target),
+        submenu(CustomBuild.name, [
+            item("About \(CustomBuild.name)", about, "", target: target),
             item("Check for Updates…", updates, "", target: target),
             .separator(),
             item("Mapping…", mapping, "m", [.command, .shift], target: target),
             .separator(),
-            item("Hide Panel Hub", #selector(NSApplication.hide), "h"),
-            item("Quit Panel Hub", #selector(NSApplication.terminate), "q"),
+            item("Hide \(CustomBuild.name)", #selector(NSApplication.hide), "h"),
+            item("Quit \(CustomBuild.name)", #selector(NSApplication.terminate), "q"),
         ])
         submenu("Edit", [
             item("Undo", Selector(("undo:")), "z"),

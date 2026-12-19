@@ -26,7 +26,7 @@ let center = CGPoint(x: 512, y: 512)
 // Ring: a knurled-looking band with a cool blue edge light.
 context.setFillColor(color(0x3A3E46))
 context.fillEllipse(in: CGRect(x: center.x - 300, y: center.y - 300, width: 600, height: 600))
-context.setStrokeColor(color(0x0A84FF))
+context.setStrokeColor(color(0x30D158))  // custom build: green edge (official: blue 0x0A84FF)
 context.setLineWidth(18)
 context.strokeEllipse(in: CGRect(x: center.x - 291, y: center.y - 291, width: 582, height: 582))
 for i in 0..<72 {  // grip lines around the ring
