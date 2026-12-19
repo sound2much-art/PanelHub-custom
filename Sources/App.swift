@@ -402,6 +402,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .move(let m, let amount): guard abs(amount) > 0 else { return }; c = m
         }
         guard t.profile.label != false, !mapper.isPointer(c) else { return }  // custom build: no label for the mouse
+        if let l = t.profile.layout(mode: t.link?.mode), mapper.movesMouse(c, layout: l) { return }
         switch c {
         case .ballX, .ballY, .ring: if t.profile.labelBallsRings == false { return }
         default: break

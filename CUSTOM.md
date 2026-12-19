@@ -18,7 +18,7 @@ Three new things a panel button can do (Mapping window, "Does" menu):
 |---|---|
 | Mouse click | Left, right or middle click at the pointer. Held = mouse button held, so the ball can drag. |
 | Hold modifier keys | Holds ⌃ ⌥ ⇧ ⌘ (any mix) while the button is held, or on/off with each press. Applies to panel clicks and shortcuts and to the Mac's own mouse, trackpad and keyboard (Cmd-click with the real mouse). LED on while held, on buttons that have one. |
-| Mouse pointer | Also set from the ball's own card ("Mouse pointer: Switched by"). A wheel's ball (default: right, Gain) moves the Mac's pointer and its ring scrolls, while on. On/off with each press by default. Its ball and ring send nothing to the app while on, so the grade can't change. Pointer speed, acceleration, ring scroll speed, scroll direction. Fine and Wheel speed apply. LED on while on. |
+| (ball) Mouse | In a ball's Colour wheel menu: the ball moves the Mac's pointer and sends nothing to the app. Pointer speed, acceleration, ring scroll (off by default: the ring keeps its own action), scroll direction. To switch between grading and the mouse, put Mouse on the Shift layer or a bank. Fine and Wheel speed apply. (The older on/off "Mouse pointer" button kind still works in presets but is no longer offered.) |
 
 Safety: every mouse button and modifier key is released when the panel disconnects, on pause, Mac
 sleep, quit, and when the panel switches to another app's preset. If Panel Hub crashes while holding a

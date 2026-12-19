@@ -574,6 +574,13 @@ struct Mapper {
     }
     /// Whether a wheel is the mouse pointer now (its ball and ring send nothing to the app).
     func isPointer(_ c: Control) -> Bool { Self.wheel(c).map { pointer[$0] != nil } ?? false }
+    /// Whether a control moves the mouse now: a toggled wheel, a ball set to Mouse, or its scrolling ring.
+    func movesMouse(_ c: Control, layout: Layout) -> Bool {
+        if isPointer(c) { return true }
+        guard let w = Self.wheel(c), let p = assignment(.ballX(w), layout: layout), p.type == .pointer else { return false }
+        if case .ring = c { return (p.scroll ?? 0) > 0 }
+        return true
+    }
 
     /// Let go of every mouse button and modifier and turn the pointer off, without sending anything
     /// (App releases the Mac's side with MouseSender.releaseAll): the panel went away, pause, sleep.
@@ -776,6 +783,7 @@ struct Mapper {
             c = .button(i)
         case .move(let m, _): c = m
             if isPointer(m) { return true }  // custom build: the mouse, never passed through
+            if case .ring(let w) = m, let p = assignment(.ballX(w), layout: layout), p.type == .pointer, (p.scroll ?? 0) > 0 { return true }
         }
         return assignment(c, layout: layout) != nil
     }
@@ -813,6 +821,15 @@ struct Mapper {
             }
             // Custom build: a wheel that is the mouse pointer sends nothing to the app.
             if let w = Self.wheel(c), let p = pointer[w] {
+                movePointer(c, amount, p, profile: profile)
+                return []
+            }
+            // Custom build: a ball set to Mouse moves the pointer; its ring scrolls if that ball's Ring scroll is on.
+            if case .ring(let w) = c, let p = assignment(.ballX(w)), p.type == .pointer, (p.scroll ?? 0) > 0 {
+                movePointer(c, amount, p, profile: profile)
+                return []
+            }
+            if let p = assignment(c), p.type == .pointer {
                 movePointer(c, amount, p, profile: profile)
                 return []
             }

@@ -344,6 +344,7 @@ final class MapperModel: ObservableObject {
     /// The wheel on a ball, by name, when its X and Y match one of the app's bindings.
     func wheel(_ ball: Int) -> String? {
         let ax = assignment(.ballX(ball)), ay = assignment(.ballY(ball))
+        if ax?.type == .pointer { return "Mouse" }  // custom build
         if ax?.type == .element, ax?.panel == "tk", let n = ax?.number {  // Resolve: Tk encoders 0/1, 3/4, 6/7
             return n % 3 == 0 && n < 9 && ay?.panel == "tk" && ay?.number == n + 1 ? Self.resolveWheels[n / 3] : "Custom"
         }
@@ -1079,11 +1080,15 @@ struct BallEditor: View {
                         model.edit { $0.assignWheel(w, ball: ball, withRing: false, layout: model.layout, shift: model.shift, bank: model.bank, names: names) }
                     }
                 }
+                Divider()
+                Button("Mouse") { setMouse() }  // custom build: the ball moves the Mac's pointer
             } label: {
                 Text(model.wheel(ball) ?? "Nothing").frame(maxWidth: .infinity, alignment: .leading)
             }
             .focusable(false)   // no focus ring when the inspector shows
-            if x != nil || y != nil {
+            if let m = x, m.type == .pointer {
+                mouseSliders(m)
+            } else if x != nil || y != nil {
                 SensitivityRow(value: x?.sensitivity ?? y?.sensitivity ?? 1, set: { v in
                     for c in [Control.ballX(ball), .ballY(ball)] {
                         if var a = model.assignment(c) { a.sensitivity = v; model.set(a, for: c) }
@@ -1100,38 +1105,55 @@ struct BallEditor: View {
                 .buttonStyle(.link)
             }
         }
-        if !model.element { mouseCard }
     }
 
     // MARK: Custom build: this ball as the Mac's mouse pointer
 
-    /// The button that switches this ball to the pointer (normal layer of what Mapping shows), if any.
-    private var pointerButton: Int? {
-        PanelLayout.buttons.first { k in
-            guard let a = model.assignment(.button(k.index)), a.type == .pointer else { return false }
-            return (a.ball ?? Mapper.pointerWheelDefault) == ball
-        }?.index
+    /// Mouse on both axes. Ring scroll starts off: the ring keeps its own action (a jog on the Shift layer, say).
+    private func setMouse() {
+        KeySender.askIfNeeded()
+        let a = Assignment(type: .pointer, acceleration: Mapper.pointerAccelerationDefault, name: "Mouse", scroll: 0)
+        model.set(a, for: .ballX(ball))
+        model.set(a, for: .ballY(ball))
     }
 
-    private var mouseCard: some View {
-        Card(title: "Mouse pointer") {
-            Picker("Switched by", selection: Binding<Int>(get: { pointerButton ?? -1 }, set: { i in
-                if let old = pointerButton { model.set(nil, for: .button(old)) }
-                guard i >= 0 else { return }
+    /// Change both axes' Mouse settings together.
+    private func setMouse(_ change: (inout Assignment) -> Void) {
+        for c in [Control.ballX(ball), .ballY(ball)] {
+            if var a = model.assignment(c), a.type == .pointer { change(&a); model.set(a, for: c) }
+        }
+    }
+
+    @ViewBuilder private func mouseSliders(_ m: Assignment) -> some View {
+        SensitivityRow(value: m.sensitivity ?? 1, set: { v in setMouse { $0.sensitivity = v } }, label: "Pointer speed")
+        HStack {
+            Text("Acceleration").foregroundStyle(Theme.text2)
+            Slider(value: Binding(get: { m.acceleration ?? 0 }, set: { v in
+                setMouse { $0.acceleration = v < 0.02 ? nil : (v * 100).rounded() / 100 }
+            }), in: 0...3)
+            Text(m.acceleration.map { String(format: "%.2f", $0) } ?? "Off").monospacedDigit().frame(width: 40, alignment: .trailing)
+        }
+        .resetOnDoubleClick { setMouse { $0.acceleration = Mapper.pointerAccelerationDefault } }
+        .help("Slow ball moves stay precise, fast ones cross the screen.")
+        let scroll = m.scroll ?? 0
+        HStack {
+            Text("Ring scroll").foregroundStyle(Theme.text2)
+            Slider(value: Binding(get: { scroll }, set: { v in setMouse { $0.scroll = (v * 20).rounded() / 20 } }), in: 0...5)
+            Text(scroll == 0 ? "Off" : "×" + String(format: "%g", scroll)).monospacedDigit().frame(width: 44, alignment: .trailing)
+        }
+        .resetOnDoubleClick { setMouse { $0.scroll = 0 } }
+        .help("Off: the ring keeps its own action. On: the ring scrolls while this ball is the mouse.")
+        if scroll > 0 {
+            Toggle("Invert scroll direction", isOn: Binding(get: { m.invert == true }, set: { v in setMouse { $0.invert = v ? true : nil } }))
+        }
+        Text("The ball moves the Mac's pointer and sends nothing to \(model.app). To switch between grading and the mouse, set Mouse on the Shift layer (or a bank) and keep the grade on the normal one. Fine slows the pointer.")
+            .font(.caption).foregroundStyle(Theme.text2)
+        if !KeySender.allowed {
+            Button("Allow \(CustomBuild.name) in Accessibility to use the mouse") {
                 KeySender.askIfNeeded()
-                model.set(Assignment(type: .pointer, ball: ball, acceleration: Mapper.pointerAccelerationDefault, toggle: true), for: .button(i))
-            })) {
-                Text("No button").tag(-1)
-                ForEach(PanelLayout.buttons, id: \.index) { k in
-                    let now = model.assignment(.button(k.index)).flatMap { MapperModel.label($0, controls: model.controls) }
-                    let name = k.label.replacingOccurrences(of: "\n", with: " ")
-                    Text(now.map { name + "  (now: \($0))" } ?? name).tag(k.index)
-                }
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
             }
-            Text(pointerButton == nil
-                 ? "Pick a button: pressing it makes this ball move the Mac's pointer and its ring scroll; pressing it again goes back to grading. The button's current action is replaced."
-                 : "Press that button to switch this ball between grading and the pointer. Speed and scrolling: select the button on the drawing.")
-                .font(.caption).foregroundStyle(Theme.text2)
+            .buttonStyle(.link).font(.caption)
         }
     }
 
@@ -1189,7 +1211,8 @@ struct AssignmentEditor: View {
     }
 
     /// Custom build: the mouse kinds, for buttons.
-    static let mouseKinds: [(Assignment.Kind?, String)] = [(.click, "Mouse click"), (.modifier, "Hold modifier keys"), (.pointer, "Mouse pointer")]
+    static let mouseKinds: [(Assignment.Kind?, String)] = [(.click, "Mouse click"), (.modifier, "Hold modifier keys")]
+    // (A ball becomes the mouse from its own Colour wheel menu; the old on/off "Mouse pointer" button still works if set.)
 
     /// What a newly chosen kind starts with.
     static func starter(_ k: Assignment.Kind) -> Assignment {
