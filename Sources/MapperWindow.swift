@@ -203,6 +203,21 @@ final class MapperModel: ObservableObject {
         bank = 1
         selected = .button(23)
     }
+    /// Custom build (nana: "a toggle for the offset like on the controller"): OFFSET (button 13) toggles the balls
+    /// to bank 2, where the right ball is Resolve's Offset wheel (Element Mf ball) and its ring Master Offset.
+    /// Bank 2 can be changed from the Bank menu like any bank (the HDR Global wheel, for instance).
+    func setUpOffset() {
+        edit { p in
+            if (p.layouts[layout] ?? p.layouts[Profile.defaultLayout] ?? Layout()).bankCount < 2 { _ = p.addBank(layout: layout) }
+            var toggle = Assignment(type: .bank)
+            toggle.bank = 2; toggle.group = "balls"; toggle.toggle = true; toggle.title = "Offset"
+            p.assign(toggle, to: Control.button(13).key, layout: layout, shift: false, bank: 1)
+            p.assign(Assignment(type: .element, panel: "mf", number: 0, name: "Offset wheel left/right"), to: Control.ballX(2).key, layout: layout, shift: false, bank: 2)
+            p.assign(Assignment(type: .element, panel: "mf", number: 1, name: "Offset wheel up/down"), to: Control.ballY(2).key, layout: layout, shift: false, bank: 2)
+            p.assign(Assignment(type: .element, panel: "kb", number: 8, page: [0, 1], name: "Primary · Master Offset"), to: Control.ring(2).key, layout: layout, shift: false, bank: 2)
+        }
+        selected = .button(13)
+    }
     func removeBank() {
         let n = bank
         guard n > 1 else { return }
@@ -480,7 +495,13 @@ final class MapperModel: ObservableObject {
             return k.isEmpty ? "Modifier keys: not chosen" : "Hold " + k
         case .pointer: return "Mouse: " + PanelLayout.ballName(a.ball ?? Mapper.pointerWheelDefault).lowercased()
         case .hdrExposure: return Mapper.hdrZoneNames[min(6, max(0, a.zone ?? 0))] + " Exp"
-        case .hdrZones: return (a.step ?? -1) < 0 ? "HDR bank left" : "HDR bank right"
+        case .hdrZones:
+            switch a.step ?? -1 {
+            case 0: return "HDR left / right three"
+            case ...(-2): return "HDR left three"
+            case 2...: return "HDR right three"
+            default: return (a.step ?? -1) < 0 ? "HDR bank left" : "HDR bank right"
+            }
         case .mouseScroll: return "Mouse scroll"
         case .screenDrag, .screenClick:
             if let n = a.name, !n.isEmpty { return n }
@@ -970,6 +991,10 @@ struct MapperView: View {
                 Divider()
                 Button("Add Bank") { model.addBank() }
                 if model.bank > 1 { Button("Remove Bank \(model.bank)") { model.removeBank() } }
+                if model.app == "DaVinci Resolve" {  // custom build
+                    Divider()
+                    Button("Set Up OFFSET Toggle (right ball = Offset)") { model.setUpOffset() }
+                }
             } label: {
                 Text("Bank \(min(model.bank, model.bankCount))").font(.system(size: 13, weight: .medium))
             }
@@ -1675,19 +1700,26 @@ struct AssignmentEditor: View {
             Text((a.zone ?? 0) == 6 ? "Turning it drags the Global Exp value in Resolve's HDR palette."
                  : "Turning it drags the \(Mapper.hdrZoneNames[min(5, a.zone ?? 0)]) wheel's Exp value in Resolve's HDR palette. If that wheel isn't showing, Panel Hub banks to it first.")
                 .font(.caption).foregroundStyle(Theme.text2)
-            HDRSpots(model: model, keys: (a.zone ?? 0) == 6 ? ["palette", "global"] : ["palette", "left", "right", "zone\(min(5, a.zone ?? 0))"])
+            // Black, Dark, Shadow need only the left arrow, the others only the right (nana)
+            HDRSpots(model: model, keys: (a.zone ?? 0) == 6 ? ["palette", "global"]
+                     : ["palette", (a.zone ?? 0) < 3 ? "left" : "right", "zone\(min(5, a.zone ?? 0))"])
             accessibilityLink
         case .hdrZones:
-            Picker("Arrow", selection: Binding(get: { (a.step ?? -1) < 0 ? -1 : 1 }, set: { v in
+            let step = a.step ?? -1
+            Picker("Press", selection: Binding(get: { step }, set: { v in
                 var b = a; b.step = v; model.set(b, for: control)
             })) {
-                Text("Bank left").tag(-1)
-                Text("Bank right").tag(1)
+                Text("Bank left one").tag(-1)
+                Text("Bank right one").tag(1)
+                Text("Left three").tag(-3)
+                Text("Right three").tag(3)
+                Text("Toggle left / right three").tag(0)
             }
-            .pickerStyle(.segmented)
-            Text("One press clicks the HDR palette's bank \((a.step ?? -1) < 0 ? "left" : "right") arrow, like clicking it with the mouse.")
+            Text(step == 0 ? "Each press switches the HDR palette between the left three wheels (Black, Dark, Shadow) and the right three (Light, Highlight, Specular)."
+                 : abs(step) >= 2 ? "One press shows the \(step < 0 ? "left three wheels (Black, Dark, Shadow)" : "right three wheels (Light, Highlight, Specular)") in the HDR palette."
+                 : "One press clicks the HDR palette's bank \(step < 0 ? "left" : "right") arrow once, like clicking it with the mouse.")
                 .font(.caption).foregroundStyle(Theme.text2)
-            HDRSpots(model: model, keys: ["palette", (a.step ?? -1) < 0 ? "left" : "right"])
+            HDRSpots(model: model, keys: step == 0 ? ["palette", "left", "right"] : ["palette", step < 0 ? "left" : "right"])
             accessibilityLink
         case .mouseScroll:
             Text("Scrolls like a mouse wheel wherever the pointer is. Sensitivity sets how far a slow turn goes, Acceleration how much further a fast spin goes (default like a mouse wheel on the Mac).")

@@ -44,7 +44,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Custom build: keeps macOS from napping Panel Hub (see applicationDidFinishLaunching).
+    private var noNap: NSObjectProtocol?
+
     func applicationDidFinishLaunching(_ n: Notification) {
+        // Custom build: a menu bar app with no window in front gets App Nap after a few minutes: its timers and
+        // panel input are slowed and bunched, and the Mouse ball and colour balls went choppy "after a few minutes
+        // by itself" (nana). Latency-critical, user-initiated work isn't napped; the Mac can still sleep.
+        noNap = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+                                                      reason: "Panel Hub turns the panel's input into pointer moves and app input")
         panel.active = !paused  // a pause survives a relaunch: leave the panel asleep
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let menu = NSMenu()

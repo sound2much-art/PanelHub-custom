@@ -972,8 +972,9 @@ struct Mapper {
         let s = profile.hdrSpots?["zone\(z)"] ?? profile.hdrSpots?["exp\(z % 3 + 1)"]
         return s?.count == 2 ? s : nil
     }
-    /// After this long without an HDR action, the next one first brings up Resolve's Color page and HDR palette.
-    static let hdrPrepGap = 10.0
+    /// After this long without an HDR action, the next one first brings up Resolve's Color page and HDR palette
+    /// (nana: "not always choosing HDR" with 10 s: now every new turn or press).
+    static let hdrPrepGap = 3.0
     private var hdrLastAction = Date.distantPast
     /// Resolve's menu item for its Color page.
     static let colorPageMenu = ["Workspace", "Switch to Page", "Color"]
@@ -1028,14 +1029,14 @@ struct Mapper {
         var mask: UInt64 = 0
         for (button, bit) in PanelReport.ledBit {
             let a = layout.flatMap { $0.lookup(Control.button(button).key, bank: bank(of: .button(button), layout: $0), shifted: false) }
-            let on = pressed.contains(button)
+            let on = (pressed.contains(button) && a?.type != .shift)  // custom build: Shift lights follow shiftLayer
                 || (a?.type == .fine && fineHeld > 0)
                 || (a?.type == .mode && mode != nil && a?.tangentID == mode)
                 || (a?.type == .speed && wheelSpeed[a?.ball ?? -1] != nil)
                 || (a?.type == .pointer && pointer[a?.ball ?? Self.pointerWheelDefault] != nil)
                 || (a?.type == .modifier && heldModifiers[button] != nil)
             let bankOn = a.map { ($0.toggle == true || $0.hold == true) && bankIsOn($0, button: button) } ?? false  // custom build
-            let shiftOn = a.map { $0.type == .shift && ($0.toggle == true ? shiftLatch : shiftLayer) == ($0.layer == 2 ? 2 : 1) } ?? false
+            let shiftOn = a.map { $0.type == .shift && shiftLayer == ($0.layer == 2 ? 2 : 1) } ?? false
             if let mode = profile.lights?[Control.button(button).key] {  // custom build: the light chosen in Mapping
                 if light(mode, button: button) { mask |= 1 << UInt64(bit) }
                 continue
@@ -1228,7 +1229,14 @@ struct Mapper {
             if a.type == .hdrZones {  // custom build: Resolve's HDR bank left / right arrow, one click
                 if pressed {
                     showHDRPalette(profile: profile)
-                    bankHDR((a.step ?? -1) < 0 ? -1 : 1, count: 1, profile: profile)
+                    let step = a.step ?? -1
+                    switch step {
+                    case 0:  // toggle: the left three, then the right three
+                        bankHDR(hdrOffset == 0 ? 1 : -1, count: Self.hdrArrowClicks, profile: profile)
+                    case ...(-2), 2...:  // run into that end: the left or right three
+                        bankHDR(step < 0 ? -1 : 1, count: Self.hdrArrowClicks, profile: profile)
+                    default: bankHDR(step < 0 ? -1 : 1, count: 1, profile: profile)
+                    }
                 }
                 return []
             }

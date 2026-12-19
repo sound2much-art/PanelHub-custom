@@ -125,6 +125,18 @@ acceleration 2, upstream's tuned values).
   Colour balls to Resolve (Element encoders from the Micro's balls) are paced by App's EncoderPacer: replayed
   ReportCadence.delay late, a count at a time at up to 240 Hz.
 
+- custom.15 (nana): App Nap is off (NSAppSleepDisabled + a latency-critical activity): as a menu bar app with
+  no window in front, macOS napped Panel Hub after a few minutes, slowing its timers and panel input; nana saw
+  the Mouse ball go choppy "after a few minutes by itself". Shift lights follow the Shift layer in use (dark
+  while ◤ / ◢ turn a latched Shift off). HDR: the Color page and palette step runs on every new turn or press
+  (3 s), activation is checked with the window server and forced through Accessibility (macOS 14+ may refuse
+  a background app's activate), and the pointer goes back to where it was before the whole run of clicks (it
+  was read again after our own moves and could land on the arrow), 0.1 s after the knob stops. A wheel's knob
+  asks only for its own arrow (left for Black, Dark, Shadow). HDR bank buttons: one click left / right, left
+  three, right three, or a toggle between the two threes. Bank menu: "Set Up OFFSET Toggle": OFFSET toggles the
+  balls to bank 2, where the right ball is the Element Mf ball (Offset in Resolve, assumed) and its ring the
+  Primary page's Master Offset knob.
+
 ## Build and install on the Mac
 
 Needs Xcode Command Line Tools and, once, the self-signed certificate "Panel Hub Local Signing"

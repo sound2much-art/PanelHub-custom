@@ -693,7 +693,7 @@ func capsButton(_ b: Int, _ down: Bool) { _ = caps.handle(.button(b, pressed: do
 capsButton(22, true); capsButton(22, false)
 check(caps.shiftLayer == 1, "USER latches Shift")
 capsButton(24, true)
-check(caps.shiftLayer == 0 && caps.leds(profile: capsProfile, mode: nil) & bit(22) != 0, "holding ◤ on latched Shift: off while held, USER still lit")
+check(caps.shiftLayer == 0 && caps.leds(profile: capsProfile, mode: nil) & (bit(22) | bit(24)) == 0, "holding ◤ on latched Shift: off while held, its lights dark")
 capsButton(24, false)
 check(caps.shiftLayer == 1, "◤ released: Shift back")
 capsButton(25, true)
@@ -762,6 +762,17 @@ check(hdrRun(.move(.knob(2), knobStep * 10)) == [.drag(x: 400, y: 300, dx: 1, dy
 check(hdrRun(.button(41, pressed: true)) == [.clickAt(x: 10, y: 10, count: 1)], "Bank left: one click")
 check(hdrRun(.move(.knob(1), knobStep * 10)) == [hdrRight6, .drag(x: 200, y: 300, dx: 1, dy: 0)], "Highlight after banking left: back to the right end")
 check(hdrRun(.move(.knob(1), knobStep * 10), after: 4) == [hdrRight6, .drag(x: 200, y: 300, dx: 1, dy: 0)], "a new turn checks the end again")
+// bank buttons: both ends and a toggle between them
+hdrProfile.layouts["default"]?.controls["button 42"] = Assignment(type: .hdrZones, step: 0)
+hdrProfile.layouts["default"]?.controls["button 43"] = Assignment(type: .hdrZones, step: 3)
+check(hdrRun(.button(43, pressed: true)) == [hdrRight6], "Right three: to the right end")
+check(hdrRun(.button(42, pressed: true)) == [hdrLeft6] && hdrRun(.button(42, pressed: true)) == [hdrRight6], "toggle: left three, then right three")
+// with the palette button picked, a new turn first goes to the Color page and the HDR palette
+hdrProfile.hdrSpots?["palette"] = [5, 5]
+check(hdrRun(.move(.knob(2), knobStep * 10), after: 4) == [.menu(Mapper.colorPageMenu), .clickAt(x: 5, y: 5, count: 1), .drag(x: 400, y: 300, dx: 1, dy: 0)],
+      "Global after a pause: Color page, HDR palette, then its Exp")
+check(hdrRun(.move(.knob(2), knobStep * 10)) == [.drag(x: 400, y: 300, dx: 1, dy: 0)], "same turn: straight to it")
+hdrProfile.hdrSpots?["palette"] = nil
 check(hdrRun(.move(.ring(0), 5)) == [.scroll(Int(5 * Mapper.scrollPixels))], "ring: Mouse scroll")
 check(hdrRun(.move(.knob(3), knobStep * 10)) == [.scroll(-3)], "knob: Mouse scroll, inverted")
 // Mouse scroll accelerates by turning speed (default on, like a mouse wheel): a fast spin goes much further

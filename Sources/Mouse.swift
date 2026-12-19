@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 
 /// Custom build: the Mac's mouse and modifier keys for the mouse kinds (click, modifier, pointer).
 /// Moves, clicks and scrolls at the pointer, and holds modifier keys for as long as a panel button says,
@@ -201,10 +202,34 @@ enum MouseSender {
     private static var grab: (spot: CGPoint, at: CGPoint, sent: CGPoint, home: CGPoint)?
     private static var grabEnd: DispatchWorkItem?
     /// Seconds without a move that end a drag (the knob stopped). A turning knob reports every few ms.
-    private static let grabHold = 0.15
+    private static let grabHold = 0.1
     private static let dragRate = 60.0
     private static var dragSentAt: TimeInterval = 0
     private static var dragFlushPending = false
+
+    /// Owner of the frontmost normal window, from the window server.
+    private static func frontPID() -> pid_t? {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return nil }
+        for w in list where (w[kCGWindowLayer as String] as? Int) == 0 {
+            return (w[kCGWindowOwnerPID as String] as? Int).map(pid_t.init)
+        }
+        return nil
+    }
+
+    /// Where the pointer was before a run of spot actions (page, palette, arrows, drag), to go back to at the end.
+    /// Read once per run: read again right after our own moves, the Mac can still report the spot we just left,
+    /// and the pointer ended up on the arrow instead of back where it was (nana).
+    private static var spotHome: CGPoint?
+    private static var spotHomeAt: TimeInterval = 0
+    private static func homePoint() -> CGPoint {
+        let now = ProcessInfo.processInfo.systemUptime
+        defer { spotHomeAt = now }
+        if let h = spotHome, now - spotHomeAt < 0.6 { return h }
+        let h = location
+        spotHome = h
+        return h
+    }
 
     /// An app's main window (its largest normal window), in screen points from the top-left.
     static func mainWindow(of pid: pid_t) -> CGRect? {
@@ -224,10 +249,18 @@ enum MouseSender {
     /// front first (Mapping or another app may be in front while you use the panel), so the clicks reach it.
     private static func screenPoint(_ x: Double, _ y: Double) -> CGPoint? {
         guard let app = spotApp, !app.isTerminated else { return nil }
-        if !app.isActive, Date().timeIntervalSince(activatedAt) > 1 {
+        // Asked of the window server: isActive only updates when the run loop runs, not while we wait here.
+        if frontPID() != app.processIdentifier, Date().timeIntervalSince(activatedAt) > 0.3 {
             activatedAt = Date()
+            if #available(macOS 14, *) { NSApp.yieldActivation(to: app) }
             app.activate(options: [])
-            usleep(150_000)  // let its window come up before clicking (no run loop here: panel input would re-enter)
+            // macOS 14 and later may refuse a background app's activate; Accessibility's "frontmost" isn't refused
+            AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+            for _ in 0..<20 {  // up to 0.4 s for its window to come up (no run loop here: panel input would re-enter)
+                if frontPID() == app.processIdentifier { break }
+                usleep(20_000)
+            }
+            usleep(60_000)  // and to take clicks
         }
         guard let w = mainWindow(of: app.processIdentifier) else { return nil }
         let p = CGPoint(x: w.minX + x, y: w.minY + y)
@@ -250,7 +283,7 @@ enum MouseSender {
         if let g = grab, g.spot != spot { letGo() }
         if grab == nil {
             guard let p = screenPoint(x, y) else { return }
-            let home = location
+            let home = homePoint()
             send(.mouseMoved, at: p)
             usleep(10_000)
             send(.leftMouseDown, at: p)
@@ -296,7 +329,7 @@ enum MouseSender {
     private static func click(_ x: Double, _ y: Double, count: Int) {
         letGo()
         guard down.isEmpty, let p = screenPoint(x, y) else { return }
-        let home = location
+        let home = homePoint()
         send(.mouseMoved, at: p)
         usleep(15_000)  // let the app see the pointer over the button first (it may ignore an instant click)
         for n in 0..<max(1, min(12, count)) {
