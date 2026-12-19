@@ -66,6 +66,11 @@ acceleration 2, upstream's tuned values).
   window (CGWindowList). MouseSender presses on the spot, drags, lets go 0.3 s after the last move and puts
   the pointer back; only while the app is in front. A Mini-style HDR layout goes on a bank.
 
+- Shift 2 (custom.6): a Bank button that goes to a given bank can work "While held, like Shift" (`hold`,
+  banks restored on release) or "On / off with each press" (`toggle`, back to bank 1), and lights its LED
+  while its bank is on. Bank menu > "Set Up Shift 2 on LOOP and ◢" makes bank 2 if needed and puts it on
+  LOOP (works like USER) and ◢ (works like ◤). Bank 2 = the Shift 2 layer, edited from the Bank menu.
+
 ## Build and install on the Mac
 
 Needs Xcode Command Line Tools and, once, the self-signed certificate "Panel Hub Local Signing"

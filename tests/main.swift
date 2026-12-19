@@ -580,5 +580,26 @@ spotMapper.mouseActions = []
 _ = spotMapper.handle(.button(31, pressed: true), profile: spotProfile, mode: nil, controls: nil, now: spotTime)
 check(spotMapper.mouseActions.isEmpty, "no spot picked: nothing")
 
+// Custom build: Shift 2 = a button that goes to bank 2 while held (LOOP) or on / off (◢)
+var shift2Hold = Assignment(type: .bank, title: "Shift 2", bank: 2); shift2Hold.hold = true
+var shift2Profile = Profile(app: "DaVinci Resolve", layouts: ["default": Layout(controls: [
+    "button 23": shift2Hold,
+    "button 25": Assignment(type: .bank, toggle: true, title: "Shift 2", bank: 2),
+    "button 20": Assignment(type: .click),
+])])
+shift2Profile.addBank(layout: "default")
+shift2Profile.assign(Assignment(type: .click, mouse: 1), to: "button 20", layout: "default", shift: false, bank: 2)
+let shift2Layout = shift2Profile.layouts["default"]!
+var shift2 = Mapper()
+func shift2Press(_ b: Int, _ down: Bool) { _ = shift2.handle(.button(b, pressed: down), profile: shift2Profile, mode: nil, controls: nil) }
+shift2Press(23, true)
+check(shift2.bank(of: .button(20), layout: shift2Layout) == 2 && shift2.assignment(.button(20), layout: shift2Layout)?.mouse == 1, "LOOP held: Shift 2 (bank 2)")
+shift2Press(23, false)
+check(shift2.bank(of: .button(20), layout: shift2Layout) == 1, "LOOP released: back to bank 1")
+shift2Press(25, true); shift2Press(25, false)
+check(shift2.bank(of: .knob(0), layout: shift2Layout) == 2 && shift2.leds(profile: shift2Profile, mode: nil) & (1 << 5) != 0, "◢ on: bank 2, its light on")
+shift2Press(25, true); shift2Press(25, false)
+check(shift2.bank(of: .knob(0), layout: shift2Layout) == 1 && shift2.leds(profile: shift2Profile, mode: nil) & (1 << 5) == 0, "◢ again: off")
+
 if failures > 0 { print("\(failures) test(s) failed"); exit(1) }
 print("tests ok")

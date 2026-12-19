@@ -185,6 +185,24 @@ final class MapperModel: ObservableObject {
     @Published var bank = 1
     var bankCount: Int { profile?.layouts[layout]?.bankCount ?? 1 }
     func addBank() { edit { bank = $0.addBank(layout: layout) } }
+
+    /// Custom build (nana): LOOP and ◢ become a second Shift, using bank 2 of this layout (made if missing).
+    /// Each works like its neighbour on the panel: LOOP like USER, ◢ like ◤ (on / off, or while held).
+    func setUpShift2() {
+        let before = profile?.layouts[layout] ?? profile?.layouts[Profile.defaultLayout]
+        edit { p in
+            if (p.layouts[layout] ?? p.layouts[Profile.defaultLayout] ?? Layout()).bankCount < 2 { p.addBank(layout: layout) }
+            for (button, like) in [(23, 22), (25, 24)] {
+                let n = before?.controls[Control.button(like).key]
+                let toggle = n?.type == .shift ? n?.toggle == true : like == 22
+                var a = Assignment(type: .bank, toggle: toggle ? true : nil, title: "Shift 2", bank: 2)
+                a.hold = toggle ? nil : true
+                p.assign(a, to: Control.button(button).key, layout: layout, shift: false, bank: 1)
+            }
+        }
+        bank = 1
+        selected = .button(23)
+    }
     func removeBank() {
         let n = bank
         guard n > 1 else { return }
@@ -920,6 +938,9 @@ struct MapperView: View {
                 }
                 Divider()
                 Button("Add Bank") { model.addBank() }
+                if !model.element {  // custom build (nana)
+                    Button("Set Up Shift 2 on LOOP and ◢") { model.setUpShift2() }
+                }
                 if model.bank > 1 { Button("Remove Bank \(model.bank)") { model.removeBank() } }
             } label: {
                 Text("Bank \(min(model.bank, model.bankCount))").font(.system(size: 13, weight: .medium))
@@ -1499,6 +1520,15 @@ struct AssignmentEditor: View {
                 Text("Next bank").tag(0)
                 Text("Previous bank").tag(-1)
                 ForEach(1...max(2, model.bankCount), id: \.self) { Text("Bank \($0)").tag($0) }
+            }
+            if a.step == nil {  // custom build: a fixed bank can work like Shift (a second Shift layer)
+                Picker("Works", selection: Binding(get: { a.hold == true ? 1 : a.toggle == true ? 2 : 0 }, set: { v in
+                    var b = a; b.hold = v == 1 ? true : nil; b.toggle = v == 2 ? true : nil; model.set(b, for: control)
+                })) {
+                    Text("Switches to it").tag(0)
+                    Text("While held, like Shift").tag(1)
+                    Text("On / off with each press, like Shift").tag(2)
+                }
             }
             Picker("Changes", selection: Binding(get: { a.group ?? "" }, set: { v in
                 var b = a; b.group = v.isEmpty ? nil : v; model.set(b, for: control)

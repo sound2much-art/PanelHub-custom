@@ -374,6 +374,8 @@ struct Assignment: Codable, Equatable {
     var smooth: Double?         // pointer (Mouse ball): ms the pointer trails the ball to glide between the panel's
                                 // bursts, nil = Mapper.pointerSmoothDefault, 0 = move at each report
     var spot: [Double]?         // screenDrag / screenClick: [x, y] points from the top-left of the app's main window
+    var hold: Bool?             // bank to a given bank: only while held, back on release (a second Shift);
+                                // toggle = on / off with each press (back to bank 1)
                                 // (pointer's `ball` = the wheel that becomes the mouse, nil = Gain;
                                 //  sensitivity / acceleration = pointer speed / curve; invert = scroll direction)
 
@@ -723,6 +725,8 @@ struct Mapper {
     /// a given bank. Returns the bank it went to, for the on-screen label and Mapping.
     @discardableResult
     mutating func switchBank(_ a: Assignment, from i: Int, layout: Layout) -> Int {
+        var a = a
+        if a.toggle == true, bankIsOn(a, button: i) { a.bank = 1 }  // custom build: on / off, like Shift
         let count = layout.bankCount, here = Control.button(i)
         let groups = a.group.map { [$0] } ?? Self.bankGroups
         let all = a.panel == "all", panel = bankPanel(here)
@@ -739,6 +743,17 @@ struct Mapper {
         }
         return to
     }
+    /// Custom build: whether a button that goes to a given bank has that bank on now (its groups, on its panel
+    /// or on all panels). Lights its LED and turns an on / off bank button off.
+    func bankIsOn(_ a: Assignment, button i: Int) -> Bool {
+        guard a.type == .bank, a.step == nil else { return false }
+        let target = max(1, a.bank ?? 1), panel = bankPanel(.button(i))
+        let groups = a.group.map { [$0] } ?? Self.bankGroups
+        return groups.allSatisfy { g in ((a.panel == "all" ? allBanks[g] : banks["\(panel) \(g)"] ?? allBanks[g]) ?? 1) == target }
+    }
+    /// Custom build: banks as they were before a held bank button was pressed, by button.
+    private var bankSaved: [Int: (banks: [String: Int], all: [String: Int])] = [:]
+
     /// What each held button did when pressed: its release goes to the same control even if Shift changed in between.
     private var held: [Int: Assignment] = [:]
     private var pressed: Set<Int> = []
@@ -760,7 +775,8 @@ struct Mapper {
                 || (a?.type == .speed && wheelSpeed[a?.ball ?? -1] != nil)
                 || (a?.type == .pointer && pointer[a?.ball ?? Self.pointerWheelDefault] != nil)
                 || (a?.type == .modifier && heldModifiers[button] != nil)
-            if on { mask |= 1 << UInt64(bit) }
+            let bankOn = a.map { ($0.toggle == true || $0.hold == true) && bankIsOn($0, button: button) } ?? false  // custom build
+            if on || bankOn { mask |= 1 << UInt64(bit) }
         }
         return mask
     }
@@ -868,7 +884,13 @@ struct Mapper {
             if pressed { held[i] = assignment(.button(i)) }
             guard let a = pressed ? held[i] : held.removeValue(forKey: i) else { return [] }
             if a.type == .bank {
-                if pressed { lastBank = switchBank(a, from: i, layout: layout) }
+                if pressed {
+                    if a.hold == true, a.step == nil { bankSaved[i] = (banks, allBanks) }  // custom build: Shift 2
+                    lastBank = switchBank(a, from: i, layout: layout)
+                } else if let saved = bankSaved.removeValue(forKey: i) {
+                    banks = saved.banks; allBanks = saved.all
+                    lastBank = bank(of: .button(i), layout: layout)
+                }
                 return []
             }
             return run(a, event: event, profile: profile, controls: controls, lookup: assignment)
