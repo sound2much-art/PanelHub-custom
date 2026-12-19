@@ -42,7 +42,7 @@ Needs Xcode Command Line Tools and, once, the self-signed certificate "Panel Hub
 (upstream README, "Signing for development"), so macOS keeps the Accessibility permission across builds.
 
 ```
-cd "/Volumes/BMP/PANEL AI/PanelHub-custom-main"
+cd ~/Documents/"PANEL AI"/PanelHub-custom-main
 zsh ./build.sh install
 ```
 
