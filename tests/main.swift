@@ -649,36 +649,37 @@ check(migratedLayout.controls["button 23"]?.type == .shift && migratedLayout.con
       && migratedLayout.controls["button 23"]?.toggle == nil && migratedLayout.shift2?["knob 3"]?.type == .click && migratedLayout.banks == nil,
       "custom.6 Shift 2 migrated: \(migratedLayout)")
 
-// Custom build: HDR palette. An exposure knob banks to its zone when it isn't showing (running into the end when
-// the place is unknown), then drags the Exp under its wheel; Global needs no banking; bank buttons click once.
+// Custom build: HDR palette. A turn of an exposure knob runs Resolve into its zone's end (Black, Dark, Shadow
+// left; Light, Highlight, Specular right) unless it's known to be there, then drags that zone's Exp; Global needs
+// no banking; bank buttons click once; a pause starts a new turn, which checks the end again.
 var hdrShadow = Assignment(type: .hdrExposure); hdrShadow.zone = 2
 var hdrHighlight = Assignment(type: .hdrExposure); hdrHighlight.zone = 4
 var hdrGlobal = Assignment(type: .hdrExposure); hdrGlobal.zone = 6
-var hdrBlack = Assignment(type: .hdrExposure); hdrBlack.zone = 0
 var hdrProfile = Profile(app: "DaVinci Resolve", layouts: ["default": Layout(controls: [
-    "knob 0": hdrShadow, "knob 1": hdrHighlight, "knob 2": hdrGlobal, "knob 4": hdrBlack,
+    "knob 0": hdrShadow, "knob 1": hdrHighlight, "knob 2": hdrGlobal,
     "button 40": Assignment(type: .hdrZones, step: 1), "button 41": Assignment(type: .hdrZones, step: -1),
     "ring 0": Assignment(type: .mouseScroll), "knob 3": Assignment(type: .mouseScroll, invert: true),
 ])])
-hdrProfile.hdrSpots = ["left": [10, 10], "right": [20, 10], "exp1": [100, 300], "exp2": [200, 300], "exp3": [300, 300], "global": [400, 300]]
+// Shadow has its own pick; Highlight falls back to the middle wheel's (custom.8)
+hdrProfile.hdrSpots = ["left": [10, 10], "right": [20, 10], "zone2": [300, 300], "exp2": [200, 300], "global": [400, 300]]
 var hdr = Mapper()
-func hdrRun(_ e: PanelEvent) -> [MouseAction] {
+var hdrNow = Date().addingTimeInterval(300)
+func hdrRun(_ e: PanelEvent, after: TimeInterval = 0.05) -> [MouseAction] {
     hdr.mouseActions = []
-    _ = hdr.handle(e, profile: hdrProfile, mode: nil, controls: nil)
+    hdrNow = hdrNow.addingTimeInterval(after)
+    _ = hdr.handle(e, profile: hdrProfile, mode: nil, controls: nil, now: hdrNow)
     return hdr.mouseActions
 }
 let knobStep = Int(PanelReport.knobStep)
 let hdrLeft6 = MouseAction.clickAt(x: 10, y: 10, count: Mapper.hdrArrowClicks)
-check(hdrRun(.move(.knob(0), knobStep * 10)) == [hdrLeft6, .drag(x: 300, y: 300, dx: 1, dy: 0)] && hdr.hdrOffset == 0, "Shadow, place unknown: bank to the left end, right wheel")
-check(hdrRun(.move(.knob(0), knobStep * 10)) == [.drag(x: 300, y: 300, dx: 1, dy: 0)], "Shadow again: showing")
-check(hdrRun(.move(.knob(1), -knobStep * 10)) == [.clickAt(x: 20, y: 10, count: 2), .drag(x: 300, y: 300, dx: -1, dy: 0)] && hdr.hdrOffset == 2, "Highlight: bank right twice, right wheel")
+let hdrRight6 = MouseAction.clickAt(x: 20, y: 10, count: Mapper.hdrArrowClicks)
+check(hdrRun(.move(.knob(0), knobStep * 10)) == [hdrLeft6, .drag(x: 300, y: 300, dx: 1, dy: 0)], "Shadow: to the left end, its own Exp")
+check(hdrRun(.move(.knob(0), knobStep * 10)) == [.drag(x: 300, y: 300, dx: 1, dy: 0)], "Shadow, same turn: no banking")
+check(hdrRun(.move(.knob(1), -knobStep * 10)) == [hdrRight6, .drag(x: 200, y: 300, dx: -1, dy: 0)], "Highlight: to the right end")
 check(hdrRun(.move(.knob(2), knobStep * 10)) == [.drag(x: 400, y: 300, dx: 1, dy: 0)], "Global: no banking")
-check(hdrRun(.button(41, pressed: true)) == [.clickAt(x: 10, y: 10, count: 1)] && hdr.hdrOffset == 1, "Bank left: one click")
-check(hdrRun(.move(.knob(0), knobStep * 10)) == [.drag(x: 200, y: 300, dx: 1, dy: 0)], "Shadow now on the middle wheel")
-hdrProfile.hdrStep = 3
-hdr = Mapper()
-check(hdrRun(.move(.knob(1), knobStep * 10)) == [.clickAt(x: 20, y: 10, count: Mapper.hdrArrowClicks), .drag(x: 200, y: 300, dx: 1, dy: 0)], "3 zones a click: Highlight on the middle wheel")
-check(hdrRun(.move(.knob(4), knobStep * 10)) == [.clickAt(x: 10, y: 10, count: 1), .drag(x: 100, y: 300, dx: 1, dy: 0)], "3 zones a click: Black one click left")
+check(hdrRun(.button(41, pressed: true)) == [.clickAt(x: 10, y: 10, count: 1)], "Bank left: one click")
+check(hdrRun(.move(.knob(1), knobStep * 10)) == [hdrRight6, .drag(x: 200, y: 300, dx: 1, dy: 0)], "Highlight after banking left: back to the right end")
+check(hdrRun(.move(.knob(1), knobStep * 10), after: 2) == [hdrRight6, .drag(x: 200, y: 300, dx: 1, dy: 0)], "a new turn checks the end again")
 check(hdrRun(.move(.ring(0), 5)) == [.scroll(Int(5 * Mapper.scrollPixels))], "ring: Mouse scroll")
 check(hdrRun(.move(.knob(3), knobStep * 10)) == [.scroll(-3)], "knob: Mouse scroll, inverted")
 

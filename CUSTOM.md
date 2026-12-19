@@ -85,6 +85,11 @@ acceleration 2, upstream's tuned values).
   `Profile.hdrStep` = zones per click) and bank to their zone when needed; each control shows only the spots
   it needs. Spot actions bring the app to the front first.
 
+- custom.9 (nana): each HDR exposure knob is picked for its own wheel (`hdrSpots["zone<n>"]`, picked with
+  Resolve banked to that wheel's end). A knob turn runs Resolve into that end first unless it's known to be
+  there (a pause over 0.7 s starts a new turn), so manual banking can't make it drag the wrong wheel. No more
+  "zones per click" setting. "Mapping bank": choosing it makes bank 2 if there's only one.
+
 ## Build and install on the Mac
 
 Needs Xcode Command Line Tools and, once, the self-signed certificate "Panel Hub Local Signing"

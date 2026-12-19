@@ -820,17 +820,23 @@ struct Mapper {
         if count >= Self.hdrArrowClicks { hdrOffset = direction < 0 ? 0 : Self.hdrMaxOffset }  // ran into the end: known
         else if let o = hdrOffset { hdrOffset = min(Self.hdrMaxOffset, max(0, o + direction * step * count)) }
     }
-    /// Bank so zone z (0...5) is on one of the three wheels; returns its wheel (1...3).
-    mutating func showHDRZone(_ z: Int, profile: Profile) -> Int {
-        let step = max(1, profile.hdrStep ?? 1)
-        guard let o = hdrOffset else {  // unknown: run into the nearer end
-            bankHDR(z < 3 ? -1 : 1, count: Self.hdrArrowClicks, profile: profile)
-            return z - (hdrOffset ?? 0) + 1
-        }
-        if z < o { bankHDR(-1, count: (o - z + step - 1) / step, profile: profile) }
-        else if z > o + 2 { bankHDR(1, count: (z - o - 2 + step - 1) / step, profile: profile) }
-        return min(3, max(1, z - (hdrOffset ?? o) + 1))
+    /// Bank so zone z (0...5) is where its Exp was picked: Black, Dark, Shadow at the left end, Light,
+    /// Highlight, Specular at the right end. Clicking an arrow at its end does nothing, so running into the end
+    /// is always right, whatever Resolve showed (also after banking with the mouse).
+    mutating func showHDRHome(_ z: Int, profile: Profile) {
+        let home = z < 3 ? 0 : Self.hdrMaxOffset
+        if hdrOffset != home { bankHDR(z < 3 ? -1 : 1, count: Self.hdrArrowClicks, profile: profile) }
     }
+    /// Where zone z's Exp value is: its own pick, or (custom.8 picks) the wheel it's on at its end.
+    static func hdrSpot(_ z: Int, profile: Profile) -> [Double]? {
+        let s = profile.hdrSpots?["zone\(z)"] ?? profile.hdrSpots?["exp\(z % 3 + 1)"]
+        return s?.count == 2 ? s : nil
+    }
+    /// A pause this long ends an HDR knob turn: the next turn banks to its zone's end again.
+    static let hdrGesture = 0.7
+    private var hdrLastMove = Date.distantPast
+    /// Time of the event being handled (handle's `now`), for run().
+    private var eventTime = Date()
     static let hdrZoneNames = ["Black", "Dark", "Shadow", "Light", "Highlight", "Specular", "Global"]
 
     /// Custom build: a button's chosen light (Profile.lights).
@@ -969,6 +975,7 @@ struct Mapper {
 
     mutating func handle(_ event: PanelEvent, profile: Profile, mode: UInt32?, controls: AppControls?, now: Date = Date()) -> [Data] {
         guard let layout = profile.layout(mode: mode) else { return [] }
+        eventTime = now
         let current = self
         func assignment(_ c: Control) -> Assignment? { current.assignment(c, layout: layout) }
         switch event {
@@ -1108,11 +1115,13 @@ struct Mapper {
             }
             if a.type == .hdrExposure {  // custom build: drag that zone's Exp, showing its three zones first
                 let z = min(6, max(0, a.zone ?? 0))
-                if z < 6 {  // its wheel's Exp; bank first if its zone isn't showing
-                    guard (1...3).allSatisfy({ profile.hdrSpots?["exp\($0)"]?.count == 2 }) else { return [] }
+                let spot = z == 6 ? profile.hdrSpots?["global"] : Self.hdrSpot(z, profile: profile)
+                guard let s = spot, s.count == 2 else { return [] }
+                if z < 6 {  // a new turn: make sure its zone is where it was picked
+                    if eventTime.timeIntervalSince(hdrLastMove) > Self.hdrGesture { hdrOffset = nil }
+                    hdrLastMove = eventTime
+                    showHDRHome(z, profile: profile)
                 }
-                let wheel = z == 6 ? 0 : showHDRZone(z, profile: profile)
-                guard let s = profile.hdrSpots?[z == 6 ? "global" : "exp\(wheel)"], s.count == 2 else { return [] }
                 let d = u * Self.dragPoints(c) * (a.sensitivity ?? 1) * Self.boost(u, a.acceleration) * sign * fine
                 mouseActions.append(.drag(x: s[0], y: s[1], dx: d, dy: 0))
                 return []

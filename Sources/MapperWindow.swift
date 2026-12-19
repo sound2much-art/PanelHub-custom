@@ -1309,7 +1309,7 @@ struct AssignmentEditor: View {
     private var kinds: [(Assignment.Kind?, String)] {
         if model.profile?.keyboardOnly == true {
             return movement ? [(nil, "Nothing"), (.keys, "Keyboard keys")]
-                : [(nil, "Nothing"), (.keys, "Keyboard shortcut"), (.menuItem, "Menu command"), (.streamDeck, "Stream Deck action"), (.shift, "Shift"), (.fine, "Fine"), (.speed, "Wheel speed"), (.bank, "Bank")] + Self.mouseKinds
+                : [(nil, "Nothing"), (.keys, "Keyboard shortcut"), (.menuItem, "Menu command"), (.streamDeck, "Stream Deck action"), (.shift, "Shift"), (.fine, "Fine"), (.speed, "Wheel speed"), (.bank, "Mapping bank")] + Self.mouseKinds
         }
         // Only what this app offers: kinds with an empty list are left out (Thomas: "hide empty ones").
         let c = model.controls, resolve = model.app == "DaVinci Resolve"
@@ -1330,7 +1330,7 @@ struct AssignmentEditor: View {
             if params { k.append((.reset, "Reset")) }
             if menus { k.append((.menu, "Menu, next item")) }
             if (c?.modes.count ?? 0) > 1 { k.append((.mode, "Switch app mode")) }
-            k += [(.keys, "Keyboard shortcut"), (.menuItem, "Menu command"), (.streamDeck, "Stream Deck action"), (.shift, "Shift"), (.fine, "Fine"), (.speed, "Wheel speed"), (.bank, "Bank")] + Self.mouseKinds
+            k += [(.keys, "Keyboard shortcut"), (.menuItem, "Menu command"), (.streamDeck, "Stream Deck action"), (.shift, "Shift"), (.fine, "Fine"), (.speed, "Wheel speed"), (.bank, "Mapping bank")] + Self.mouseKinds
         }
         // What the control already does stays listed, even if the app's list isn't loaded right now.
         if let t = Self.group(model.assignment(control)?.type), !k.contains(where: { $0.0 == t }) {
@@ -1372,6 +1372,7 @@ struct AssignmentEditor: View {
                     if let k, [.click, .modifier, .pointer, .screenDrag, .screenClick, .hdrExposure, .hdrZones, .mouseScroll].contains(k) { KeySender.askIfNeeded() }  // custom build
                     b?.title = a?.title   // the button keeps its display name
                     model.set(b, for: control)
+                    if k == .bank, model.bankCount < 2 { model.edit { _ = $0.addBank(layout: model.layout) } }  // custom build: something to go to
                 } })) {
                 ForEach(kinds, id: \.1) { Text($0.1).tag($0.0) }
             }
@@ -1588,7 +1589,7 @@ struct AssignmentEditor: View {
                 }
             }
             Text(model.bankCount < 2 ? "There's only one bank: add one with the Bank menu in the toolbar."
-                 : "Next and previous go round the \(model.bankCount) banks. A control a bank leaves alone does what it does in bank 1.")
+                 : "A bank is another set of jobs for the controls. Bank 2 starts empty, so switching to it changes nothing until you pick Bank 2 in the Bank menu at the top and give controls other jobs there. A control a bank leaves alone does what it does in bank 1. (For Resolve's HDR arrows, use HDR bank left / right.)")
                 .font(.caption).foregroundStyle(Theme.text2)
         case .click:
             Picker("Button", selection: Binding(get: { a.mouse ?? 0 }, set: { v in
@@ -1661,9 +1662,9 @@ struct AssignmentEditor: View {
                 ForEach(0..<Mapper.hdrZoneNames.count, id: \.self) { Text(Mapper.hdrZoneNames[$0]).tag($0) }
             }
             Text((a.zone ?? 0) == 6 ? "Turning it drags the Global Exp value in Resolve's HDR palette."
-                 : "Turning it drags this zone's Exp value in Resolve's HDR palette. If the zone isn't on one of the three wheels showing, Panel Hub banks to it first.")
+                 : "Turning it drags the \(Mapper.hdrZoneNames[min(5, a.zone ?? 0)]) wheel's Exp value in Resolve's HDR palette. If that wheel isn't showing, Panel Hub banks to it first.")
                 .font(.caption).foregroundStyle(Theme.text2)
-            HDRSpots(model: model, keys: (a.zone ?? 0) == 6 ? ["global"] : ["left", "right", "exp1", "exp2", "exp3"])
+            HDRSpots(model: model, keys: (a.zone ?? 0) == 6 ? ["global"] : ["left", "right", "zone\(min(5, a.zone ?? 0))"])
             accessibilityLink
         case .hdrZones:
             Picker("Arrow", selection: Binding(get: { (a.step ?? -1) < 0 ? -1 : 1 }, set: { v in
@@ -1819,13 +1820,27 @@ struct AssignmentEditor: View {
 /// Custom build: where Resolve's HDR palette is on screen, picked once for every HDR knob and button.
 struct HDRSpots: View {
     @ObservedObject var model: MapperModel
+
+    /// Picking a zone's Exp: bank Resolve to that zone's end first (where the knob will find it).
+    private func bankHome(_ key: String) {
+        guard key.hasPrefix("zone"), let z = Int(key.dropFirst(4)), z < 6,
+              let arrow = model.profile?.hdrSpots?[z < 3 ? "left" : "right"], arrow.count == 2,
+              let app = AppMenus.running(model.profile ?? Profile(app: model.app, layouts: [:])) else { return }
+        MouseSender.spotApp = app
+        MouseSender.post(.clickAt(x: arrow[0], y: arrow[1], count: Mapper.hdrArrowClicks))
+    }
     /// The spots this control needs: "left", "right", "exp1", "exp2", "exp3", "global".
     let keys: [String]
-    static let titles = [
-        "left": "Bank left arrow", "right": "Bank right arrow",
-        "exp1": "Exp value under the left wheel", "exp2": "Exp value under the middle wheel",
-        "exp3": "Exp value under the right wheel", "global": "Global Exp value",
-    ]
+    static func title(_ key: String) -> String {
+        switch key {
+        case "left": return "Bank left arrow"
+        case "right": return "Bank right arrow"
+        case "global": return "Global Exp value"
+        default:
+            if key.hasPrefix("zone"), let z = Int(key.dropFirst(4)), z < 6 { return Mapper.hdrZoneNames[z] + " wheel's Exp value" }
+            return key
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1834,7 +1849,7 @@ struct HDRSpots: View {
             ForEach(keys, id: \.self) { key in
                 let picked = model.profile?.hdrSpots?[key] != nil
                 HStack {
-                    Text(Self.titles[key] ?? key).font(.callout)
+                    Text(Self.title(key)).font(.callout)
                     Spacer()
                     if model.picking == "hdr." + key {
                         Text("Click it in Resolve…").font(.callout).foregroundStyle(Theme.accent)
@@ -1845,23 +1860,14 @@ struct HDRSpots: View {
                             model.pickSpot(id: "hdr." + key) { spot in
                                 model.edit { p in var d = p.hdrSpots ?? [:]; d[key] = spot; p.hdrSpots = d }
                             }
+                            bankHome(key)
                         }
                     }
                 }
             }
-            if keys.contains("left") || keys.contains("right") {
-                Picker("One arrow click moves", selection: Binding(get: { model.profile?.hdrStep ?? 1 }, set: { v in
-                    model.edit { $0.hdrStep = v == 1 ? nil : v }
-                })) {
-                    Text("1 zone").tag(1)
-                    Text("3 zones").tag(3)
-                }
-                .pickerStyle(.segmented)
-                .help("Click a bank arrow once in Resolve and count how many wheels change")
-            }
             if let n = model.pickNote { Text(n).font(.caption).foregroundStyle(.orange) }
-            Text(keys.contains("exp1")
-                 ? "Resolve shows three zone wheels at a time (Black, Dark, Shadow at first), each with its Exp value under it. Pick the Exp value under the left, middle and right wheel: Panel Hub works out which zone is on which wheel as it banks. Pick again if Resolve's layout or window size changes."
+            Text(keys.contains(where: { $0.hasPrefix("zone") })
+                 ? "Pick the two arrows once (all HDR knobs share them). Then pick this wheel's Exp value: Panel Hub banks Resolve so the wheel shows, and you click its Exp. Pick again if Resolve's layout or window size changes."
                  : "Open the HDR palette in Resolve, then pick it. Pick again if Resolve's layout or window size changes.")
                 .font(.caption).foregroundStyle(Theme.text2)
         }
@@ -1890,7 +1896,7 @@ struct SpotPicker: View {
         }
         if let n = model.pickNote { Text(n).font(.caption).foregroundStyle(.orange) }
         Text(drag ? "Turning this presses the mouse on the spot and drags (a ball up/down and left/right, a ring or knob left/right), like your hand on a mouse, then puts the pointer back. For Resolve's HDR wheels: the wheel for a ball, the Exp or Sat number for a ring or knob. Only while \(model.app) is in front; if its layout or window size changes, pick again."
-             : "Pressing it clicks the spot, then puts the pointer back. For Resolve's HDR palette: the arrows that bank to the other zones. Only while \(model.app) is in front; if its layout or window size changes, pick again.")
+             : "Pressing it clicks the spot, then puts the pointer back. For Resolve's HDR palette: the arrows that bank to the other wheels. Only while \(model.app) is in front; if its layout or window size changes, pick again.")
             .font(.caption).foregroundStyle(Theme.text2)
     }
 }
