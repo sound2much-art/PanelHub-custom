@@ -99,13 +99,14 @@ check(abs(fy - fx * 0.25) < 1e-7, "ball Y speed")
 let round = try! JSONDecoder().decode(Profile.self, from: JSONEncoder().encode(sp))
 check(round.ballYSpeed == 0.25 && round.ballXSpeed == nil, "speeds saved")
 
-// Ring guard: ball movement right after its ring moves is ignored
+// Ring guard: ball movement right after its ring turns is ignored (custom build: a turn, 3+ counts; one count
+// is a hand resting on the ring and no longer freezes the ball)
 var g = Mapper()
 let ballProfile = Profile(app: "x", layouts: ["default": Layout(controls: [
     "ball 0 x": Assignment(type: .parameter, id: "0x00033002"), "ring 0": Assignment(type: .parameter, id: "0x00033001"),
     "button 33": Assignment(type: .resetBall, ball: 0), "button 34": Assignment(type: .resetRing, ball: 0)])])
 let t0 = Date()
-_ = g.handle(.move(.ring(0), 1), profile: ballProfile, mode: nil, controls: nil, now: t0)
+_ = g.handle(.move(.ring(0), 10), profile: ballProfile, mode: nil, controls: nil, now: t0)
 check(g.handle(.move(.ballX(0), 5), profile: ballProfile, mode: nil, controls: nil, now: t0.addingTimeInterval(0.1)).isEmpty, "ball muted after ring")
 check(!g.handle(.move(.ballX(0), 5), profile: ballProfile, mode: nil, controls: nil, now: t0.addingTimeInterval(0.5)).isEmpty, "ball back after guard")
 let resets = g.handle(.button(33, pressed: true), profile: ballProfile, mode: nil, controls: nil).map { cmdAndFields($0) }

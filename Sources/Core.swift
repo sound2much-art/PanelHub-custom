@@ -1070,12 +1070,13 @@ struct Mapper {
     private var lastRingMove: [Int: Date] = [:]
     /// Recent ring and ball counts per wheel, fading over about 0.1 s.
     private var wheelActivity: [Int: (ring: Double, ball: Double, at: Date)] = [:]
+    /// Adds this event's counts; returns the activity just before it.
     private mutating func activity(_ w: Int, ring: Double, ball: Double) -> (ring: Double, ball: Double) {
         let last = wheelActivity[w] ?? (0, 0, eventTime)
         let k = exp(-max(0, eventTime.timeIntervalSince(last.at)) / 0.1)
-        let now = (ring: last.ring * k + ring, ball: last.ball * k + ball, at: eventTime)
-        wheelActivity[w] = now
-        return (now.ring, now.ball)
+        let before = (ring: last.ring * k, ball: last.ball * k)
+        wheelActivity[w] = (before.ring + ring, before.ball + ball, eventTime)
+        return before
     }
     /// Custom build: Micro ball counts for Resolve's colour wheels (Element encoders) go to App's EncoderPacer
     /// instead of straight out, so a wheel moves a count at a time between the panel's bursts. App turns it on.
@@ -1185,9 +1186,9 @@ struct Mapper {
             switch c {
             case .ring(let b):
                 let act = activity(b, ring: Double(abs(amount)), ball: 0)
-                if act.ring >= Self.ringTurn, act.ring > act.ball { lastRingMove[b] = now }
+                if act.ring + Double(abs(amount)) >= Self.ringTurn, act.ring + Double(abs(amount)) > act.ball { lastRingMove[b] = now }
             case .ballX(let b), .ballY(let b):  // the Element's rings don't nudge its balls
-                let act = activity(b, ring: 0, ball: Double(abs(amount)))
+                let act = activity(b, ring: 0, ball: Double(abs(amount)))  // the ball's own counts so far, not this one
                 if !element, let t = lastRingMove[b], now.timeIntervalSince(t) < Self.ringGuard, act.ring > act.ball { return [] }
             default: break
             }
