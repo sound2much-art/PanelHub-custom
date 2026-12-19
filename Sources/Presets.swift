@@ -56,6 +56,7 @@ final class PresetStore: ObservableObject {
                     var p = try JSONDecoder().decode(Profile.self, from: Data(contentsOf: url))
                     p.name = url.deletingPathExtension().lastPathComponent
                     p.panel = url.deletingLastPathComponent().lastPathComponent == "Element" ? Profile.element : nil
+                    p.migrateShift2()  // custom build
                     found[p.storeKey, default: []].append(p)
                 } catch {
                     NSLog("Panel Hub: skipped preset %@: %@", url.path, "\(error)")

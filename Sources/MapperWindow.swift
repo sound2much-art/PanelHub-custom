@@ -186,20 +186,20 @@ final class MapperModel: ObservableObject {
     var bankCount: Int { profile?.layouts[layout]?.bankCount ?? 1 }
     func addBank() { edit { bank = $0.addBank(layout: layout) } }
 
-    /// Custom build (nana): LOOP and ◢ become a second Shift, using bank 2 of this layout (made if missing).
-    /// Each works like its neighbour on the panel: LOOP like USER, ◢ like ◤ (on / off, or while held).
+    /// Custom build (nana): LOOP and ◢ become Shift 2, like USER and ◤ are Shift: each works like its neighbour
+    /// on the panel (LOOP like USER, ◢ like ◤), on / off or while held.
     func setUpShift2() {
         let before = profile?.layouts[layout] ?? profile?.layouts[Profile.defaultLayout]
         edit { p in
-            if (p.layouts[layout] ?? p.layouts[Profile.defaultLayout] ?? Layout()).bankCount < 2 { p.addBank(layout: layout) }
             for (button, like) in [(23, 22), (25, 24)] {
                 let n = before?.controls[Control.button(like).key]
                 let toggle = n?.type == .shift ? n?.toggle == true : like == 22
-                var a = Assignment(type: .bank, toggle: toggle ? true : nil, title: "Shift 2", bank: 2)
-                a.hold = toggle ? nil : true
+                var a = Assignment(type: .shift, toggle: toggle ? true : nil, title: "Shift 2")
+                a.layer = 2
                 p.assign(a, to: Control.button(button).key, layout: layout, shift: false, bank: 1)
             }
         }
+        layer = 0
         bank = 1
         selected = .button(23)
     }
@@ -211,6 +211,16 @@ final class MapperModel: ObservableObject {
     }
     /// Shift layer shown. Follows the bridge's Shift (and its LED) when the bridge drives this app.
     @Published var shift = false { didSet { if shift != oldValue { onShift?(shift) } } }
+    /// Custom build: Shift 2, its own layer; while it's on, Mapping shows and edits that layer.
+    @Published var shift2 = false { didSet { if shift2 != oldValue { onShift2?(shift2) } } }
+    var onShift2: ((Bool) -> Void)?
+    /// The layer edited: 0 normal, 1 Shift, 2 Shift 2 (the toolbar switch).
+    var layer: Int {
+        get { shift2 ? 2 : shift ? 1 : 0 }
+        set { shift = newValue == 1; shift2 = newValue == 2 }
+    }
+    /// Shift (1) is the layer edited: Shift on and Shift 2 off.
+    var editShift: Bool { shift && !shift2 }
     var onShift: ((Bool) -> Void)?
     /// Use the drawing as a panel: clicks and drags become panel events, sent to the bridge (App.emulate).
     /// It counts as a plugged-in panel: Panel Hub takes over from Tangent Hub while it's on (App.update).
@@ -261,38 +271,47 @@ final class MapperModel: ObservableObject {
 
     var profile: Profile? { store.current(key) }
 
-    func assignment(_ c: Control) -> Assignment? { profile?.assignment(c.key, layout: layout, shift: shift, bank: bank) }
+    func assignment(_ c: Control) -> Assignment? { profile?.assignment(c.key, layout: layout, shift: editShift, shift2: shift2, bank: bank) }
 
     func set(_ a: Assignment?, for c: Control) {
-        edit { $0.assign(a, to: c.key, layout: layout, shift: shift, bank: bank) }
+        edit { $0.assign(a, to: c.key, layout: layout, shift: editShift, shift2: shift2, bank: bank) }
     }
 
     // MARK: Custom build: pick a spot in the app's window (Drag / Click on screen)
 
-    /// The controls waiting for a click in the app's window.
-    @Published private(set) var picking: [Control] = []
+    /// What waits for a click in the app's window (an id: control keys, or "hdr.<spot>").
+    @Published private(set) var picking: String?
     @Published var pickNote: String?
     private var pickMonitor: Any?
     private var pickTimeout: DispatchWorkItem?
 
+    static func pickID(_ controls: [Control]) -> String { controls.map(\.key).joined(separator: "+") }
+
     /// The next click in the app's main window becomes these controls' spot (in this layer and bank).
     func pickSpot(for controls: [Control]) {
+        pickSpot(id: Self.pickID(controls)) { [weak self] spot in
+            guard let self else { return }
+            for c in controls { if var a = self.assignment(c) { a.spot = spot; self.set(a, for: c) } }
+        }
+    }
+
+    /// The next click in the app's main window, as [x, y] from its top-left, goes to `save`.
+    func pickSpot(id: String, save: @escaping ([Double]) -> Void) {
         cancelPick()
         guard let running = AppMenus.running(profile ?? Profile(app: app, layouts: [:])) else {
             pickNote = "Start \(app) first."
             return
         }
         pickNote = nil
-        picking = controls
+        picking = id
         let pid = running.processIdentifier
         pickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
-            guard let self, !self.picking.isEmpty, let p = e.cgEvent?.location else { return }
+            guard let self, self.picking != nil, let p = e.cgEvent?.location else { return }
             guard let w = MouseSender.mainWindow(of: pid), w.contains(p) else {
                 self.pickNote = "That wasn't in \(self.app)'s main window. Click the control there."
                 return
             }
-            let spot: [Double] = [Double((p.x - w.minX).rounded()), Double((p.y - w.minY).rounded())]
-            for c in self.picking { if var a = self.assignment(c) { a.spot = spot; self.set(a, for: c) } }
+            save([Double((p.x - w.minX).rounded()), Double((p.y - w.minY).rounded())])
             self.pickNote = nil
             self.cancelPick()
         }
@@ -306,7 +325,7 @@ final class MapperModel: ObservableObject {
         pickMonitor = nil
         pickTimeout?.cancel()
         pickTimeout = nil
-        picking = []
+        picking = nil
     }
 
     func edit(_ change: (inout Profile) -> Void) {
@@ -358,13 +377,18 @@ final class MapperModel: ObservableObject {
 
     /// A touch on the real panel selects that control (presses, or clear movement).
     /// bridgeShift: whether the bridge's Shift is on after this event, when it drives this same app.
-    func touched(_ e: PanelEvent, bridgeShift: Bool? = nil) {
+    func touched(_ e: PanelEvent, bridgeShift: Bool? = nil, bridgeShift2: Bool? = nil) {
         // The panel's own Shift button: show the layer the panel is really in (Thomas, 4 Dec 2026: toggling
         // it from Normal while Mapping showed Shift used to leave the two the wrong way round).
         if case .button(let i, let pressed) = e,
            let a = profile?.assignment(Control.button(i).key, layout: layout, shift: false), a.type == .shift {
-            if let on = bridgeShift { shift = on }
-            else if a.toggle == true { if pressed { shift.toggle() } } else { shift = pressed }
+            if a.layer == 2 {  // custom build: Shift 2
+                if let on = bridgeShift2 { shift2 = on }
+                else if a.toggle == true { if pressed { shift2.toggle() } } else { shift2 = pressed }
+            } else {
+                if let on = bridgeShift { shift = on }
+                else if a.toggle == true { if pressed { shift.toggle() } } else { shift = pressed }
+            }
             return
         }
         guard touchSelects, !emulate else { return }  // used as a panel: presses light up while held, nothing gets selected
@@ -381,9 +405,10 @@ final class MapperModel: ObservableObject {
         guard from != to, from.sameKind(to) else { return }
         edit { p in
             for (a, b) in zip(from.controls, to.controls) {
-                let x = p.assignment(a.key, layout: layout, shift: shift, bank: bank), y = p.assignment(b.key, layout: layout, shift: shift, bank: bank)
-                p.assign(y, to: a.key, layout: layout, shift: shift, bank: bank)
-                p.assign(x, to: b.key, layout: layout, shift: shift, bank: bank)
+                let x = p.assignment(a.key, layout: layout, shift: editShift, shift2: shift2, bank: bank)
+                let y = p.assignment(b.key, layout: layout, shift: editShift, shift2: shift2, bank: bank)
+                p.assign(y, to: a.key, layout: layout, shift: editShift, shift2: shift2, bank: bank)
+                p.assign(x, to: b.key, layout: layout, shift: editShift, shift2: shift2, bank: bank)
             }
         }
         selected = to
@@ -432,7 +457,7 @@ final class MapperModel: ObservableObject {
         guard let a else { return nil }
         if let t = a.title?.trimmingCharacters(in: .whitespaces), !t.isEmpty { return t }
         switch a.type {
-        case .shift: return "Shift"
+        case .shift: return a.layer == 2 ? "Shift 2" : "Shift"
         case .fine: return "Fine"
         case .bank: return bankName(a)
         case .speed: return "\(a.ball.map { PanelLayout.wheelName($0) } ?? "All wheels") ×\(String(format: "%g", a.speed ?? Mapper.wheelSpeedDefault))"
@@ -451,6 +476,9 @@ final class MapperModel: ObservableObject {
             let k = ModifierBits.label(a.mods ?? 0)
             return k.isEmpty ? "Modifier keys: not chosen" : "Hold " + k
         case .pointer: return "Mouse: " + PanelLayout.ballName(a.ball ?? Mapper.pointerWheelDefault).lowercased()
+        case .hdrExposure: return Mapper.hdrZoneNames[min(6, max(0, a.zone ?? 0))] + " Exp"
+        case .hdrZones: return (a.step ?? -1) < 0 ? "HDR zones left" : "HDR zones right"
+        case .mouseScroll: return "Mouse scroll"
         case .screenDrag, .screenClick:
             if let n = a.name, !n.isEmpty { return n }
             return a.spot == nil ? "Spot: not picked" : a.type == .screenDrag ? "Drag on screen" : "Click on screen"
@@ -912,7 +940,7 @@ struct MapperView: View {
                             let names = model.controls?.parameters ?? [:]
                             model.edit { p in
                                 for (b, wheel) in combo.wheels.enumerated() {
-                                    p.assignWheel(wheel, ball: b, withRing: true, layout: model.layout, shift: model.shift, bank: model.bank, names: names)
+                                    p.assignWheel(wheel, ball: b, withRing: true, layout: model.layout, shift: model.editShift, shift2: model.shift2, bank: model.bank, names: names)
                                 }
                             }
                         }
@@ -938,9 +966,6 @@ struct MapperView: View {
                 }
                 Divider()
                 Button("Add Bank") { model.addBank() }
-                if !model.element {  // custom build (nana)
-                    Button("Set Up Shift 2 on LOOP and ◢") { model.setUpShift2() }
-                }
                 if model.bank > 1 { Button("Remove Bank \(model.bank)") { model.removeBank() } }
             } label: {
                 Text("Bank \(min(model.bank, model.bankCount))").font(.system(size: 13, weight: .medium))
@@ -951,11 +976,12 @@ struct MapperView: View {
             .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.cardBorder))
             .help("Banks: other sets of functions for the same controls, switched by a Bank button. In bank 2 and up, a control left alone does what it does in bank 1.")
 
-            Picker("", selection: $model.shift) {
-                Text("Normal").tag(false)
-                Text("Shift held").tag(true)
+            Picker("", selection: Binding(get: { model.layer }, set: { model.layer = $0 })) {
+                Text("Normal").tag(0)
+                Text("Shift held 1").tag(1)
+                Text("Shift held 2").tag(2)
             }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 170)
+            .pickerStyle(.segmented).labelsHidden().frame(width: 280)
             .focusable(false)
 
             Button { showSensitivity.toggle() } label: {
@@ -1002,7 +1028,7 @@ struct MapperView: View {
                 Text("Panel backlight").font(.callout.weight(.medium))
                 HStack {
                     Slider(value: Binding(get: { Double(backlight) }, set: { backlight = Int($0.rounded()) }), in: 0...100)
-                    Text("\(backlight)%").monospacedDigit().frame(width: 44, alignment: .trailing)
+                    NumberField(text: "\(backlight)%", value: Double(backlight), width: 44) { backlight = Int(min(100, max(0, $0)).rounded()) }
                 }
                 .resetOnDoubleClick { backlight = 100 }
             }
@@ -1060,7 +1086,7 @@ struct MapperView: View {
             if let s = model.selected {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.title(s)).font(.system(size: 20, weight: .bold))
-                    Text(model.shift ? "Shift layer" : "Normal layer").font(.caption).foregroundStyle(Theme.text2)
+                    Text(["Normal layer", "Shift 1 layer", "Shift 2 layer"][model.layer]).font(.caption).foregroundStyle(Theme.text2)
                 }
                 switch s {
                 case .knob(let i):
@@ -1144,7 +1170,7 @@ struct BallEditor: View {
                 ForEach(wheels, id: \.name) { w in
                     Button(w.name) {
                         let names = model.controls?.parameters ?? [:]
-                        model.edit { $0.assignWheel(w, ball: ball, withRing: false, layout: model.layout, shift: model.shift, bank: model.bank, names: names) }
+                        model.edit { $0.assignWheel(w, ball: ball, withRing: false, layout: model.layout, shift: model.editShift, shift2: model.shift2, bank: model.bank, names: names) }
                     }
                 }
                 Divider()
@@ -1191,7 +1217,7 @@ struct BallEditor: View {
             if let name = model.wheel(ball), let w = wheels.first(where: { $0.name == name }), w.members.count > 2 {
                 Button("Also put its level on the \(PanelLayout.ringName(ball).lowercased())") {
                     let names = model.controls?.parameters ?? [:]
-                    model.edit { $0.assignWheel(w, ball: ball, withRing: true, layout: model.layout, shift: model.shift, bank: model.bank, names: names) }
+                    model.edit { $0.assignWheel(w, ball: ball, withRing: true, layout: model.layout, shift: model.editShift, shift2: model.shift2, bank: model.bank, names: names) }
                 }
                 .buttonStyle(.link)
             }
@@ -1222,7 +1248,9 @@ struct BallEditor: View {
             Slider(value: Binding(get: { m.acceleration ?? 0 }, set: { v in
                 setMouse { $0.acceleration = v < 0.02 ? nil : (v * 100).rounded() / 100 }
             }), in: 0...3)
-            Text(m.acceleration.map { String(format: "%.2f", $0) } ?? "Off").monospacedDigit().frame(width: 40, alignment: .trailing)
+            NumberField(text: m.acceleration.map { String(format: "%.2f", $0) } ?? "Off", value: m.acceleration ?? 0, width: 40) { v in
+                let v = min(3, max(0, v)); setMouse { $0.acceleration = v < 0.02 ? nil : (v * 100).rounded() / 100 }
+            }
         }
         .resetOnDoubleClick { setMouse { $0.acceleration = Mapper.pointerAccelerationDefault } }
         .help("Slow ball moves stay precise, fast ones cross the screen.")
@@ -1233,22 +1261,17 @@ struct BallEditor: View {
                 let ms = v < 1 ? 0 : v.rounded()
                 setMouse { $0.smooth = ms == Mapper.pointerSmoothDefault ? nil : ms }
             }), in: 0...100)
-            Text(smooth < 1 ? "Off" : String(format: "%.0f ms", smooth)).monospacedDigit().frame(width: 50, alignment: .trailing)
+            NumberField(text: smooth < 1 ? "Off" : String(format: "%.0f ms", smooth), value: smooth, width: 50) { v in
+                let ms = v < 1 ? 0 : min(500, v.rounded()); setMouse { $0.smooth = ms == Mapper.pointerSmoothDefault ? nil : ms }
+            }
         }
         .resetOnDoubleClick { setMouse { $0.smooth = nil } }
         .help("The panel reports the ball about 25 times a second, a mouse 125 to 1000. Smoothing draws the pointer's path between the panel's reports, so it glides, and trails the ball by this much. Off: the pointer jumps at each report. Over Bluetooth (about 20 reports a second) try 60 to 70 ms.")
-        let scroll = m.scroll ?? 0
-        HStack {
-            Text("Ring scroll").foregroundStyle(Theme.text2)
-            Slider(value: Binding(get: { scroll }, set: { v in setMouse { $0.scroll = (v * 20).rounded() / 20 } }), in: 0...5)
-            Text(scroll == 0 ? "Off" : "×" + String(format: "%g", scroll)).monospacedDigit().frame(width: 44, alignment: .trailing)
+        if (m.scroll ?? 0) > 0 {  // set by an earlier build: the ring scrolls; scrolling is its own option now
+            Button("The ring scrolls while this ball is the mouse: turn that off") { setMouse { $0.scroll = 0; $0.invert = nil } }
+                .buttonStyle(.link)
         }
-        .resetOnDoubleClick { setMouse { $0.scroll = 0 } }
-        .help("Off: the ring keeps its own action. On: the ring scrolls while this ball is the mouse.")
-        if scroll > 0 {
-            Toggle("Invert scroll direction", isOn: Binding(get: { m.invert == true }, set: { v in setMouse { $0.invert = v ? true : nil } }))
-        }
-        Text("The ball moves the Mac's pointer and sends nothing to \(model.app). To switch between grading and the mouse, set Mouse on the Shift layer (or a bank) and keep the grade on the normal one. Fine slows the pointer.")
+        Text("The ball moves the Mac's pointer and sends nothing to \(model.app). To switch between grading and the mouse, set Mouse on a Shift layer and keep the grade on the normal one. Fine slows the pointer. To scroll, give a ring or knob Mouse scroll.")
             .font(.caption).foregroundStyle(Theme.text2)
         if !KeySender.allowed {
             Button("Allow \(CustomBuild.name) in Accessibility to use the mouse") {
@@ -1297,9 +1320,12 @@ struct AssignmentEditor: View {
             if menus { k.append((.menu, "Menu (step through)")) }
             if resolve { k.append((.element, elementTitle)) }
             k.append((.keys, "Keyboard keys"))
-            k.append((.screenDrag, "Drag on screen"))  // custom build
+            if resolve { k.append((.hdrExposure, "HDR wheel exposure")) }  // custom build
+            k.append((.mouseScroll, "Mouse scroll"))
+            k.append((.screenDrag, "Drag on screen"))
         } else {
             if resolve { k.append((.element, elementTitle)) }
+            if resolve { k.append((.hdrZones, "HDR zones page")) }  // custom build
             if !(c?.actions.isEmpty ?? true) { k.append((.action, "Action")) }
             if params { k.append((.reset, "Reset")) }
             if menus { k.append((.menu, "Menu, next item")) }
@@ -1322,6 +1348,7 @@ struct AssignmentEditor: View {
         switch k {
         case .speed: return Assignment(type: .speed, toggle: true)
         case .bank: return Assignment(type: .bank, step: 1)
+        case .hdrZones: return Assignment(type: .hdrZones, step: -1)
         case .pointer: return Assignment(type: .pointer, acceleration: Mapper.pointerAccelerationDefault, toggle: true)
         case .modifier: return Assignment(type: .modifier, mods: ModifierBits.command)
         default: return Assignment(type: k)
@@ -1342,7 +1369,7 @@ struct AssignmentEditor: View {
                 get: { Self.group(a?.type) },
                 set: { k in if k != Self.group(a?.type) {
                     var b = k.map(Self.starter)
-                    if let k, [.click, .modifier, .pointer, .screenDrag, .screenClick].contains(k) { KeySender.askIfNeeded() }  // custom build
+                    if let k, [.click, .modifier, .pointer, .screenDrag, .screenClick, .hdrExposure, .hdrZones, .mouseScroll].contains(k) { KeySender.askIfNeeded() }  // custom build
                     b?.title = a?.title   // the button keeps its display name
                     model.set(b, for: control)
                 } })) {
@@ -1377,7 +1404,7 @@ struct AssignmentEditor: View {
                     }
                     .help("Shown on the drawing and the on-screen label instead of the action's name. Leave empty for the action's name.")
                 }
-                if movement && [.parameter, .menu, .element, .keys, .screenDrag].contains(a.type) {
+                if movement && [.parameter, .menu, .element, .keys, .screenDrag, .hdrExposure, .mouseScroll].contains(a.type) {
                     SensitivityRow(value: a.sensitivity ?? 1) { v in
                         var b = a; b.sensitivity = v; model.set(b, for: control)
                     }
@@ -1386,7 +1413,9 @@ struct AssignmentEditor: View {
                         Slider(value: Binding(get: { a.acceleration ?? 0 }, set: { v in
                             var b = a; b.acceleration = v < 0.02 ? nil : (v * 100).rounded() / 100; model.set(b, for: control)
                         }), in: 0...5)
-                        Text(a.acceleration.map { String(format: "%.2f", $0) } ?? "Off").monospacedDigit().frame(width: 40, alignment: .trailing)
+                        NumberField(text: a.acceleration.map { String(format: "%.2f", $0) } ?? "Off", value: a.acceleration ?? 0, width: 40) { v in
+                            let v = min(5, max(0, v)); var b = a; b.acceleration = v < 0.02 ? nil : (v * 100).rounded() / 100; model.set(b, for: control)
+                        }
                     }
                     .resetOnDoubleClick { var b = a; b.acceleration = nil; model.set(b, for: control) }
                     .help("Sensitivity sets slow, precise moves. Acceleration bends the curve so fast moves go much further. Off = steady.")
@@ -1588,7 +1617,9 @@ struct AssignmentEditor: View {
                 Slider(value: Binding(get: { a.acceleration ?? 0 }, set: { v in
                     var b = a; b.acceleration = v < 0.02 ? nil : (v * 100).rounded() / 100; model.set(b, for: control)
                 }), in: 0...3)
-                Text(a.acceleration.map { String(format: "%.2f", $0) } ?? "Off").monospacedDigit().frame(width: 40, alignment: .trailing)
+                NumberField(text: a.acceleration.map { String(format: "%.2f", $0) } ?? "Off", value: a.acceleration ?? 0, width: 40) { v in
+                    let v = min(3, max(0, v)); var b = a; b.acceleration = v < 0.02 ? nil : (v * 100).rounded() / 100; model.set(b, for: control)
+                }
             }
             .resetOnDoubleClick { var b = a; b.acceleration = Mapper.pointerAccelerationDefault; model.set(b, for: control) }
             .help("Slow ball moves stay precise, fast ones cross the screen.")
@@ -1598,7 +1629,9 @@ struct AssignmentEditor: View {
                 Slider(value: Binding(get: { scroll }, set: { v in
                     var b = a; let r = (v * 20).rounded() / 20; b.scroll = r == 1 ? nil : r; model.set(b, for: control)
                 }), in: 0...5)
-                Text(scroll == 0 ? "Off" : "×" + String(format: "%g", scroll)).monospacedDigit().frame(width: 44, alignment: .trailing)
+                NumberField(text: scroll == 0 ? "Off" : "×" + String(format: "%g", scroll), value: scroll, width: 44) { v in
+                    var b = a; let r = (min(5, max(0, v)) * 20).rounded() / 20; b.scroll = r == 1 ? nil : r; model.set(b, for: control)
+                }
             }
             .resetOnDoubleClick { var b = a; b.scroll = nil; model.set(b, for: control) }
             Toggle("Invert scroll direction", isOn: Binding(get: { a.invert == true }, set: { v in
@@ -1608,6 +1641,31 @@ struct AssignmentEditor: View {
             Text("While it's on, this ball moves the Mac's pointer and its ring scrolls. They send nothing to \(model.app) then, so the grade can't change. Fine slows the pointer too.")
                 .font(.caption).foregroundStyle(Theme.text2)
             ledNote
+            accessibilityLink
+        case .hdrExposure:
+            Picker("Wheel", selection: Binding(get: { a.zone ?? 0 }, set: { v in
+                var b = a; b.zone = v == 0 ? nil : v; model.set(b, for: control)
+            })) {
+                ForEach(0..<Mapper.hdrZoneNames.count, id: \.self) { Text(Mapper.hdrZoneNames[$0]).tag($0) }
+            }
+            Text("Turning it drags that wheel's Exp number in Resolve's HDR palette. If its zone isn't showing, Panel Hub shows its three zones first.")
+                .font(.caption).foregroundStyle(Theme.text2)
+            HDRSpots(model: model)
+            accessibilityLink
+        case .hdrZones:
+            Picker("Shows", selection: Binding(get: { (a.step ?? -1) < 0 ? -1 : 1 }, set: { v in
+                var b = a; b.step = v; model.set(b, for: control)
+            })) {
+                Text("Left three: Black, Dark, Shadow").tag(-1)
+                Text("Right three: Light, Highlight, Specular").tag(1)
+            }
+            Text("One press shows those three zones on the HDR palette's wheels, wherever it was.")
+                .font(.caption).foregroundStyle(Theme.text2)
+            HDRSpots(model: model)
+            accessibilityLink
+        case .mouseScroll:
+            Text("Scrolls like a mouse wheel wherever the pointer is. Sensitivity sets how far.")
+                .font(.caption).foregroundStyle(Theme.text2)
             accessibilityLink
         case .screenDrag, .screenClick:
             if movement {
@@ -1637,10 +1695,27 @@ struct AssignmentEditor: View {
                         var b = a; let r = (v * 20).rounded() / 20
                         b.speed = r == Mapper.wheelSpeedDefault ? nil : r; model.set(b, for: control)
                     }), in: 0.1...5)
-                    Text("×" + String(format: "%g", speed)).monospacedDigit().frame(width: 44, alignment: .trailing)
+                    NumberField(text: "×" + String(format: "%g", speed), value: speed, width: 44) { v in
+                        var b = a; let r = (min(5, max(0.1, v)) * 20).rounded() / 20
+                        b.speed = r == Mapper.wheelSpeedDefault ? nil : r; model.set(b, for: control)
+                    }
                 }
                 .resetOnDoubleClick { var b = a; b.speed = nil; model.set(b, for: control) }
                 .help("Above 1 the wheel moves faster, below 1 slower")
+            }
+            if a.type == .shift {  // custom build: Shift 2, a layer of its own
+                Picker("Layer", selection: Binding(get: { a.layer ?? 1 }, set: { v in
+                    var b = a; b.layer = v == 2 ? 2 : nil; model.set(b, for: control)
+                })) {
+                    Text("Shift 1").tag(1)
+                    Text("Shift 2").tag(2)
+                }
+                .pickerStyle(.segmented)
+                if !model.element, model.layer == 0,
+                   [23, 25].contains(where: { model.assignment(.button($0)).map { $0.type != .shift || $0.layer != 2 } ?? true }) {
+                    Button("Put Shift 2 on LOOP and ◢ (they work like USER and ◤)") { model.setUpShift2() }
+                        .buttonStyle(.link)
+                }
             }
             Picker("Works", selection: Binding(get: { a.toggle == true }, set: { v in
                 var b = a; b.toggle = v ? true : nil; model.set(b, for: control)
@@ -1656,12 +1731,15 @@ struct AssignmentEditor: View {
                         let r = (v * 100).rounded() / 100
                         model.edit { $0.fineSpeed = r == Mapper.fineFactor ? nil : r }
                     }), in: 0.05...0.9)
-                    Text("\(Int((speed * 100).rounded()))%").monospacedDigit().frame(width: 44, alignment: .trailing)
+                    NumberField(text: "\(Int((speed * 100).rounded()))%", value: speed * 100, width: 44) { v in
+                        let r = (min(0.9, max(0.05, v / 100)) * 100).rounded() / 100
+                        model.edit { $0.fineSpeed = r == Mapper.fineFactor ? nil : r }
+                    }
                 }
                 .resetOnDoubleClick { model.edit { $0.fineSpeed = nil } }
                 .help("How fast everything moves while Fine is on, for this app")
             }
-            Text(a.type == .shift ? "Controls use the Shift layer while it's on."
+            Text(a.type == .shift ? "Controls use the \(a.layer == 2 ? "Shift 2" : "Shift 1") layer while it's on (Shift 2 wins when both are on). Edit it with \"Shift held \(a.layer == 2 ? 2 : 1)\" at the top right."
                  : a.type == .fine ? "Everything moves slower while it's on." : "The wheel's ball and ring change speed while it's on.")
                 .font(.caption).foregroundStyle(Theme.text2)
             if !model.element, PanelReport.ledBit[{ if case .button(let i) = control { return i } else { return -1 } }()] != nil {
@@ -1724,6 +1802,44 @@ struct AssignmentEditor: View {
     }
 }
 
+/// Custom build: where Resolve's HDR palette is on screen, picked once for every HDR knob and button.
+struct HDRSpots: View {
+    @ObservedObject var model: MapperModel
+    struct Row: Identifiable { let id: String; let title: String; var key: String { id } }
+    static let rows: [Row] = [
+        Row(id: "left", title: "Arrow to the zones on the left"), Row(id: "right", title: "Arrow to the zones on the right"),
+        Row(id: "exp1", title: "Left wheel's Exp number"), Row(id: "exp2", title: "Middle wheel's Exp number"),
+        Row(id: "exp3", title: "Right wheel's Exp number"), Row(id: "global", title: "Global Exp number"),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("HDR palette on screen (once for all HDR controls)").font(.caption.weight(.semibold)).foregroundStyle(Theme.text2)
+            ForEach(Self.rows) { row in
+                let picked = model.profile?.hdrSpots?[row.key] != nil
+                HStack {
+                    Text(row.title).font(.callout)
+                    Spacer()
+                    if model.picking == "hdr." + row.key {
+                        Text("Click it in Resolve…").font(.callout).foregroundStyle(Theme.accent)
+                        Button("Cancel") { model.cancelPick() }
+                    } else {
+                        Image(systemName: picked ? "checkmark.circle.fill" : "circle").foregroundStyle(picked ? Theme.accent : Color.orange)
+                        Button(picked ? "Again" : "Pick") {
+                            model.pickSpot(id: "hdr." + row.key) { spot in
+                                model.edit { p in var d = p.hdrSpots ?? [:]; d[row.key] = spot; p.hdrSpots = d }
+                            }
+                        }
+                    }
+                }
+            }
+            if let n = model.pickNote { Text(n).font(.caption).foregroundStyle(.orange) }
+            Text("Open the HDR palette in Resolve, then pick each one. The Exp spots are the three wheels' places on screen, whichever zones they show. Pick again if Resolve's layout or window size changes. Only works while Resolve is in front.")
+                .font(.caption).foregroundStyle(Theme.text2)
+        }
+    }
+}
+
 /// Custom build: where a Drag / Click on screen acts, picked by clicking the control in the app.
 struct SpotPicker: View {
     let controls: [Control]
@@ -1733,7 +1849,7 @@ struct SpotPicker: View {
 
     var body: some View {
         HStack {
-            if model.picking == controls {
+            if model.picking == MapperModel.pickID(controls) {
                 Text("Now click the control in \(model.app)…").foregroundStyle(Theme.accent)
                 Spacer()
                 Button("Cancel") { model.cancelPick() }
@@ -1751,6 +1867,48 @@ struct SpotPicker: View {
     }
 }
 
+/// Custom build (nana): a slider's value. Click it to type a number; Return sets it, Esc cancels.
+struct NumberField: View {
+    let text: String
+    let value: Double
+    var width: CGFloat = 44
+    let set: (Double) -> Void
+    @State private var editing = false
+    @State private var draft = ""
+    @State private var start = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        if editing {
+            TextField("", text: $draft)
+                .textFieldStyle(.roundedBorder).monospacedDigit().multilineTextAlignment(.trailing)
+                .frame(width: max(width, 52))
+                .focused($focused)
+                .onSubmit { commit() }
+                .onExitCommand { editing = false }
+                .onChange(of: focused) { f in if !f { commit() } }
+                .onAppear { DispatchQueue.main.async { focused = true } }
+        } else {
+            Text(text).monospacedDigit().frame(width: width, alignment: .trailing)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    start = String(format: "%g", (value * 100).rounded() / 100)
+                    draft = start
+                    editing = true
+                }
+                .help("Click to type a value")
+        }
+    }
+
+    private func commit() {
+        guard editing else { return }
+        editing = false
+        guard draft != start else { return }  // unchanged (a double-click reset in between keeps its reset)
+        let t = draft.replacingOccurrences(of: ",", with: ".").filter { "0123456789.-".contains($0) }
+        if let v = Double(t) { set(v) }
+    }
+}
+
 /// Logarithmic sensitivity slider, x0.05 to x20, 1 = default (stored as nil).
 struct SensitivityRow: View {
     let value: Double
@@ -1764,7 +1922,10 @@ struct SensitivityRow: View {
                 let s = (pow(10, v) * 100).rounded() / 100
                 set(s == 1 ? nil : s)
             }), in: log10(0.05)...log10(20))
-            Text(String(format: "×%.2f", value)).monospacedDigit().frame(width: 50, alignment: .trailing)
+            NumberField(text: String(format: "×%.2f", value), value: value, width: 50) { v in
+                let s = (min(20, max(0.05, v)) * 100).rounded() / 100
+                set(s == 1 ? nil : s)
+            }
             Button("1×") { set(nil) }.buttonStyle(.borderless).font(.caption)
         }
         .resetOnDoubleClick { set(nil) }
@@ -1899,7 +2060,7 @@ final class MapperWindow: NSObject, NSWindowDelegate {
                 let mods = e.modifierFlags.intersection([.shift, .command, .control, .option])
                 if mods == .shift { self.shiftTap = true }
                 else if mods.isEmpty {
-                    if self.shiftTap, !(self.window?.firstResponder is NSText) { m.shift.toggle() }
+                    if self.shiftTap, !(self.window?.firstResponder is NSText) { m.layer = m.layer == 1 ? 0 : 1 }
                     self.shiftTap = false
                 }
                 else { self.shiftTap = false }

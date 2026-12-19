@@ -575,7 +575,7 @@ check(spotMapper.mouseActions.allSatisfy(\.isSpot), "drags are spot actions")
 spotMapper.mouseActions = []
 check(spotMapper.handle(.button(30, pressed: true), profile: spotProfile, mode: nil, controls: nil, now: spotTime).isEmpty
       && spotMapper.handle(.button(30, pressed: false), profile: spotProfile, mode: nil, controls: nil, now: spotTime).isEmpty
-      && spotMapper.mouseActions == [.clickAt(x: 50, y: 60)], "button clicks its spot once: \(spotMapper.mouseActions)")
+      && spotMapper.mouseActions == [.clickAt(x: 50, y: 60, count: 1)], "button clicks its spot once: \(spotMapper.mouseActions)")
 spotMapper.mouseActions = []
 _ = spotMapper.handle(.button(31, pressed: true), profile: spotProfile, mode: nil, controls: nil, now: spotTime)
 check(spotMapper.mouseActions.isEmpty, "no spot picked: nothing")
@@ -600,6 +600,65 @@ shift2Press(25, true); shift2Press(25, false)
 check(shift2.bank(of: .knob(0), layout: shift2Layout) == 2 && shift2.leds(profile: shift2Profile, mode: nil) & (1 << 5) != 0, "◢ on: bank 2, its light on")
 shift2Press(25, true); shift2Press(25, false)
 check(shift2.bank(of: .knob(0), layout: shift2Layout) == 1 && shift2.leds(profile: shift2Profile, mode: nil) & (1 << 5) == 0, "◢ again: off")
+
+// Custom build: Shift 2 is its own layer (wins over Shift), its buttons work like Shift's and light up
+var layerShift2 = Assignment(type: .shift, toggle: true, title: "Shift 2"); layerShift2.layer = 2
+var layersProfile = Profile(app: "DaVinci Resolve", layouts: ["default": Layout(controls: [
+    "button 22": Assignment(type: .shift, toggle: true),
+    "button 25": layerShift2,
+    "button 20": Assignment(type: .click),
+])])
+layersProfile.assign(Assignment(type: .click, mouse: 1), to: "button 20", layout: "default", shift: true)
+layersProfile.assign(Assignment(type: .click, mouse: 2), to: "button 20", layout: "default", shift: false, shift2: true)
+check(layersProfile.assignment("button 20", layout: "default", shift: false, shift2: true)?.mouse == 2
+      && layersProfile.assignment("button 20", layout: "default", shift: true)?.mouse == 1, "Shift 2 layer stored apart")
+var layers = Mapper()
+func layersPress(_ b: Int) { for d in [true, false] { _ = layers.handle(.button(b, pressed: d), profile: layersProfile, mode: nil, controls: nil) } }
+let layersLayout = layersProfile.layouts["default"]!
+layersPress(25)
+check(layers.shift2Held == 1 && layers.assignment(.button(20), layout: layersLayout)?.mouse == 2
+      && layers.leds(profile: layersProfile, mode: nil) & (1 << 5) != 0 && layers.leds(profile: layersProfile, mode: nil) & (1 << 1) == 0,
+      "Shift 2 on: its layer, ◢ lit, USER not")
+layersPress(22)
+check(layers.assignment(.button(20), layout: layersLayout)?.mouse == 2, "both on: Shift 2 wins")
+layersPress(25)
+check(layers.shift2Held == 0 && layers.assignment(.button(20), layout: layersLayout)?.mouse == 1, "Shift 2 off, Shift on: Shift layer")
+
+// custom.6's bank-2 "Shift 2" buttons become Shift 2, bank 2 becomes the Shift 2 layer
+var oldShift2 = Assignment(type: .bank, title: "Shift 2", bank: 2); oldShift2.hold = true
+var migrated = Profile(app: "DaVinci Resolve", layouts: ["default": Layout(controls: ["button 23": oldShift2])])
+migrated.addBank(layout: "default")
+migrated.assign(Assignment(type: .click), to: "knob 3", layout: "default", shift: false, bank: 2)
+migrated.migrateShift2()
+let migratedLayout = migrated.layouts["default"]!
+check(migratedLayout.controls["button 23"]?.type == .shift && migratedLayout.controls["button 23"]?.layer == 2
+      && migratedLayout.controls["button 23"]?.toggle == nil && migratedLayout.shift2?["knob 3"]?.type == .click && migratedLayout.banks == nil,
+      "custom.6 Shift 2 migrated: \(migratedLayout)")
+
+// Custom build: HDR palette. Exposure knobs show their zones first (once), Global needs none, page buttons always click.
+var hdrShadow = Assignment(type: .hdrExposure); hdrShadow.zone = 2
+var hdrHighlight = Assignment(type: .hdrExposure); hdrHighlight.zone = 4
+var hdrGlobal = Assignment(type: .hdrExposure); hdrGlobal.zone = 6
+var hdrProfile = Profile(app: "DaVinci Resolve", layouts: ["default": Layout(controls: [
+    "knob 0": hdrShadow, "knob 1": hdrHighlight, "knob 2": hdrGlobal,
+    "button 40": Assignment(type: .hdrZones, step: 1),
+    "ring 0": Assignment(type: .mouseScroll), "knob 3": Assignment(type: .mouseScroll, invert: true),
+])])
+hdrProfile.hdrSpots = ["left": [10, 10], "right": [20, 10], "exp1": [100, 300], "exp2": [200, 300], "exp3": [300, 300], "global": [400, 300]]
+var hdr = Mapper()
+func hdrRun(_ e: PanelEvent) -> [MouseAction] {
+    hdr.mouseActions = []
+    _ = hdr.handle(e, profile: hdrProfile, mode: nil, controls: nil)
+    return hdr.mouseActions
+}
+let knobStep = Int(PanelReport.knobStep)
+check(hdrRun(.move(.knob(0), knobStep * 10)) == [.clickAt(x: 10, y: 10, count: Mapper.hdrArrowClicks), .drag(x: 300, y: 300, dx: 1, dy: 0)], "Shadow: left zones, then its Exp (right wheel)")
+check(hdrRun(.move(.knob(0), knobStep * 10)) == [.drag(x: 300, y: 300, dx: 1, dy: 0)], "Shadow again: zones already showing")
+check(hdrRun(.move(.knob(1), -knobStep * 10)) == [.clickAt(x: 20, y: 10, count: Mapper.hdrArrowClicks), .drag(x: 200, y: 300, dx: -1, dy: 0)], "Highlight: right zones, middle wheel")
+check(hdrRun(.move(.knob(2), knobStep * 10)) == [.drag(x: 400, y: 300, dx: 1, dy: 0)], "Global: no paging")
+check(hdrRun(.button(40, pressed: true)) == [.clickAt(x: 20, y: 10, count: Mapper.hdrArrowClicks)] && hdr.hdrPage == 1, "zones button always clicks")
+check(hdrRun(.move(.ring(0), 5)) == [.scroll(Int(5 * Mapper.scrollPixels))], "ring: Mouse scroll")
+check(hdrRun(.move(.knob(3), knobStep * 10)) == [.scroll(-3)], "knob: Mouse scroll, inverted")
 
 if failures > 0 { print("\(failures) test(s) failed"); exit(1) }
 print("tests ok")

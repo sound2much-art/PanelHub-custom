@@ -27,7 +27,7 @@ enum MouseSender {
         switch a {
         case .move(let dx, let dy): glide(dx, dy)
         case .drag(let x, let y, let dx, let dy): drag(x, y, dx, dy)
-        case .clickAt(let x, let y): click(x, y)
+        case .clickAt(let x, let y, let count): click(x, y, count: count)
         case .scroll(let px): scroll(px)
         case .button(let b, let isDown): button(b, down: isDown)
         }
@@ -243,13 +243,16 @@ enum MouseSender {
         aim = nil
     }
 
-    private static func click(_ x: Double, _ y: Double) {
+    private static func click(_ x: Double, _ y: Double, count: Int) {
         letGo()
         guard down.isEmpty, let p = screenPoint(x, y) else { return }
         let home = location
         send(.mouseMoved, at: p)
-        send(.leftMouseDown, at: p)
-        send(.leftMouseUp, at: p)
+        for n in 0..<max(1, min(12, count)) {
+            if n > 0 { usleep(30_000) }  // separate clicks for the app, not a double-click
+            send(.leftMouseDown, at: p)
+            send(.leftMouseUp, at: p)
+        }
         send(.mouseMoved, at: home)
     }
 

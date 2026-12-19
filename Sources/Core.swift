@@ -346,7 +346,9 @@ extension UInt32 {
 struct Assignment: Codable, Equatable {
     enum Kind: String, Codable { case parameter, reset, resetBall, resetRing, action, menu, mode, shift, fine, element, keys, menuItem, speed, streamDeck, bank,
         click, modifier, pointer,  // custom build: mouse click, held modifier keys, ball as mouse pointer
-        screenDrag, screenClick }  // custom build: drag / click a spot in the app's window (HDR palette, Warp Engine style)
+        screenDrag, screenClick,   // custom build: drag / click a spot in the app's window (Warp Engine style)
+        hdrExposure, hdrZones,     // custom build: Resolve's HDR palette, an exposure on a knob / the zones shown
+        mouseScroll }              // custom build: a ring or knob scrolls like a mouse wheel
     var type: Kind
     var id: String?             // hex Tangent ID for parameter/reset/action/menu/mode; streamDeck: the MCP Deck action's ID
     var ball: Int?              // resetBall / resetRing: resets what ball n (X, Y) or ring n is assigned to; speed: wheel n, nil = all
@@ -374,7 +376,10 @@ struct Assignment: Codable, Equatable {
     var smooth: Double?         // pointer (Mouse ball): ms the pointer trails the ball to glide between the panel's
                                 // bursts, nil = Mapper.pointerSmoothDefault, 0 = move at each report
     var spot: [Double]?         // screenDrag / screenClick: [x, y] points from the top-left of the app's main window
-    var hold: Bool?             // bank to a given bank: only while held, back on release (a second Shift);
+    var layer: Int?             // shift: 2 = Shift 2 (its own layer), nil = Shift (1)
+    var zone: Int?              // hdrExposure: 0 Black, 1 Dark, 2 Shadow, 3 Light, 4 Highlight, 5 Specular, 6 Global
+                                // (hdrZones: step -1 = the left three zones, +1 = the right three)
+    var hold: Bool?             // bank to a given bank: only while held, back on release;
                                 // toggle = on / off with each press (back to bank 1)
                                 // (pointer's `ball` = the wheel that becomes the mouse, nil = Gain;
                                 //  sensitivity / acceleration = pointer speed / curve; invert = scroll direction)
@@ -397,7 +402,7 @@ enum MouseAction: Equatable {
     case scroll(Int)                    // pixels, + = content moves down (like a wheel turned away)
     case button(Int, down: Bool)        // 0 left, 1 right, 2 middle
     case drag(x: Double, y: Double, dx: Double, dy: Double)  // drag from a spot in the app's window, points
-    case clickAt(x: Double, y: Double)  // click a spot in the app's window, then the pointer goes back
+    case clickAt(x: Double, y: Double, count: Int)  // click a spot in the app's window (count times), pointer goes back
 
     var isSpot: Bool { switch self { case .drag, .clickAt: return true; default: return false } }
 }
@@ -458,6 +463,7 @@ enum ModifierBits {
 struct Layout: Codable, Equatable {
     var controls: [String: Assignment] = [:]
     var shift: [String: Assignment]? = nil   // used while a "shift" button is held
+    var shift2: [String: Assignment]? = nil  // custom build: used while a Shift 2 button is held (wins over Shift)
     /// Banks 2, 3... ("2" -> what controls do there). Bank 1 is `controls` and `shift` above. A control a bank
     /// doesn't set does what it does in bank 1, so a bank only needs what changes.
     var banks: [String: Bank]? = nil
@@ -465,14 +471,16 @@ struct Layout: Codable, Equatable {
     struct Bank: Codable, Equatable {
         var controls: [String: Assignment] = [:]
         var shift: [String: Assignment]? = nil
+        var shift2: [String: Assignment]? = nil
     }
 
     /// How many banks: 1 plus the highest one made in Mapping (an empty bank still counts).
     var bankCount: Int { max(1, banks?.keys.compactMap { Int($0) }.max() ?? 1) }
 
     /// What a control does in a bank, Shift on or off, falling back to bank 1 and to the normal layer.
-    func lookup(_ key: String, bank: Int = 1, shifted: Bool) -> Assignment? {
+    func lookup(_ key: String, bank: Int = 1, shifted: Bool, shifted2: Bool = false) -> Assignment? {
         let b = bank > 1 ? banks?[String(bank)] : nil
+        if shifted2, let a = b?.shift2?[key] ?? shift2?[key] { return a }  // custom build: Shift 2
         if shifted, let a = b?.shift?[key] ?? shift?[key] { return a }
         return b?.controls[key] ?? controls[key]
     }
@@ -493,6 +501,10 @@ struct Profile: Codable, Equatable {
     var label: Bool? = nil, labelBallsRings: Bool? = nil
     /// Which panel the preset is for: nil = the Micro, "element" = the Tangent Element (its own presets per app).
     var panel: String? = nil
+    /// Custom build: Resolve's HDR palette on screen, picked in Mapping: "left" / "right" (the bank arrows),
+    /// "exp1" / "exp2" / "exp3" (Exp of the three wheels shown, left to right), "global" (Global Exp).
+    /// [x, y] points from the top-left of Resolve's main window.
+    var hdrSpots: [String: [Double]]? = nil
 
     static let element = "element"
     var isElement: Bool { panel == Self.element }
@@ -506,23 +518,48 @@ struct Profile: Codable, Equatable {
     /// Keyboard-only presets: no Tangent parameter list.
     var keyboardOnly: Bool { bundleID != nil || app == Self.anyApp }
 
+    /// Custom build: custom.6 made "Shift 2" a button going to bank 2; Shift 2 is its own layer now. Turns those
+    /// buttons into Shift 2 buttons and, when nothing else in the layout uses banks, moves bank 2 into Shift 2.
+    mutating func migrateShift2() {
+        func isOld(_ a: Assignment?) -> Bool { a?.type == .bank && a?.title == "Shift 2" && a?.bank == 2 && a?.step == nil }
+        for (name, var l) in layouts {
+            let keys = l.controls.keys.filter { isOld(l.controls[$0]) }
+            guard !keys.isEmpty else { continue }
+            for k in keys {
+                var a = Assignment(type: .shift, toggle: l.controls[k]?.toggle, title: "Shift 2")
+                a.layer = 2
+                l.controls[k] = a
+            }
+            let otherBanks = l.controls.values.contains { $0.type == .bank } || (l.shift ?? [:]).values.contains { $0.type == .bank }
+            if !otherBanks, l.bankCount == 2, let b = l.banks?["2"], b.shift == nil, l.shift2 == nil {
+                l.shift2 = b.controls.isEmpty ? nil : b.controls
+                l.banks = nil
+            }
+            layouts[name] = l
+        }
+    }
+
     /// What a control does in one layout, bank and layer, without falling back (for editing).
-    func assignment(_ key: String, layout: String, shift: Bool, bank: Int = 1) -> Assignment? {
+    func assignment(_ key: String, layout: String, shift: Bool, shift2: Bool = false, bank: Int = 1) -> Assignment? {
         if bank > 1 {
             let b = layouts[layout]?.banks?[String(bank)]
-            return shift ? b?.shift?[key] : b?.controls[key]
+            return shift2 ? b?.shift2?[key] : shift ? b?.shift?[key] : b?.controls[key]
         }
-        return shift ? layouts[layout]?.shift?[key] : layouts[layout]?.controls[key]
+        return shift2 ? layouts[layout]?.shift2?[key] : shift ? layouts[layout]?.shift?[key] : layouts[layout]?.controls[key]
     }
 
     /// Set or clear (nil) what a control does. A new mode layout starts as a copy of the default one,
     /// because the bridge uses a mode's layout instead of the default, not on top of it.
-    mutating func assign(_ a: Assignment?, to key: String, layout: String, shift: Bool, bank: Int = 1) {
+    mutating func assign(_ a: Assignment?, to key: String, layout: String, shift: Bool, shift2: Bool = false, bank: Int = 1) {
         var l = layouts[layout] ?? layouts[Self.defaultLayout] ?? Layout()
         if bank > 1 {
             var banks = l.banks ?? [:]
             var b = banks[String(bank)] ?? Layout.Bank()
-            if shift {
+            if shift2 {
+                var sh = b.shift2 ?? [:]
+                sh[key] = a
+                b.shift2 = sh.isEmpty ? nil : sh
+            } else if shift {
                 var sh = b.shift ?? [:]
                 sh[key] = a
                 b.shift = sh.isEmpty ? nil : sh
@@ -531,6 +568,10 @@ struct Profile: Codable, Equatable {
             }
             banks[String(bank)] = b
             l.banks = banks
+        } else if shift2 {
+            var sh = l.shift2 ?? [:]
+            sh[key] = a
+            l.shift2 = sh.isEmpty ? nil : sh
         } else if shift {
             var sh = l.shift ?? [:]
             sh[key] = a
@@ -543,7 +584,7 @@ struct Profile: Codable, Equatable {
 
     /// Put a colour wheel (an app binding: X, Y, level) on a ball, keeping each control's sensitivity
     /// and invert. withRing also puts the level on that ball's ring.
-    mutating func assignWheel(_ b: AppControls.Binding, ball: Int, withRing: Bool, layout: String, shift: Bool, bank: Int = 1,
+    mutating func assignWheel(_ b: AppControls.Binding, ball: Int, withRing: Bool, layout: String, shift: Bool, shift2: Bool = false, bank: Int = 1,
                               names: [UInt32: AppControls.Parameter]) {
         var targets: [(Control, Int)] = [(.ballX(ball), 0), (.ballY(ball), 1)]
         if withRing { targets.append((.ring(ball), 2)) }
@@ -552,7 +593,7 @@ struct Profile: Codable, Equatable {
             a.type = .parameter
             a.id = String(format: "0x%08X", b.members[n])
             a.name = names[b.members[n]]?.name
-            assign(a, to: c.key, layout: layout, shift: shift, bank: bank)
+            assign(a, to: c.key, layout: layout, shift: shift, shift2: shift2, bank: bank)
         }
     }
 
@@ -586,6 +627,9 @@ struct Profile: Codable, Equatable {
 /// Turns panel events into Hub messages for one app, given its profile, mode and controls file.
 struct Mapper {
     var shiftHeld = 0     // count of held shift buttons
+    var shift2Held = 0    // custom build: count of held Shift 2 buttons
+    /// Custom build: which three HDR zones Resolve shows, as far as we know (0 left three, 1 right three).
+    var hdrPage: Int?
     var fineHeld = 0
     static let fineFactor = 0.25, wheelSpeedDefault = 2.0
     /// Speed buttons that are on: wheel (0...2, -1 = all wheels) -> factor for its ball and ring.
@@ -613,6 +657,10 @@ struct Mapper {
     /// Click buttons held now: panel button -> mouse button.
     private(set) var mouseDown: [Int: Int] = [:]
     private var scrollRemainder: [Int: Double] = [:]
+    /// Mouse scroll on a ring or knob: pixel fractions not sent yet, by control.
+    private var scrollRest: [String: Double] = [:]
+    /// A knob gives ~4096 counts a turn, a ring ~300: knobs scroll this much per count (about the same per turn).
+    static let knobScrollFactor = 0.075
     /// Points per ball count at pointer speed 1, pixels per ring count at scroll speed 1 (~300 counts a turn).
     /// First guesses: tuned by feel with the sliders.
     static let pointerPoints = 1.5, scrollPixels = 4.0, pointerAccelerationDefault = 0.5
@@ -718,7 +766,7 @@ struct Mapper {
     }
     /// What a control does now: its bank, the Shift layer while Shift is on, falling back to bank 1.
     func assignment(_ c: Control, layout: Layout) -> Assignment? {
-        layout.lookup(c.key, bank: bank(of: c, layout: layout), shifted: shiftHeld > 0)
+        layout.lookup(c.key, bank: bank(of: c, layout: layout), shifted: shiftHeld > 0, shifted2: shift2Held > 0)
     }
 
     /// A bank button pressed (button `i`): move its panel's (or every panel's) groups to the next, previous or
@@ -751,6 +799,16 @@ struct Mapper {
         let groups = a.group.map { [$0] } ?? Self.bankGroups
         return groups.allSatisfy { g in ((a.panel == "all" ? allBanks[g] : banks["\(panel) \(g)"] ?? allBanks[g]) ?? 1) == target }
     }
+    /// Custom build: Resolve's HDR palette shows three zones; pressing its bank arrow enough times always ends at
+    /// the left three (Black, Dark, Shadow) or the right three (Light, Highlight, Specular), wherever it was.
+    static let hdrArrowClicks = 6
+    mutating func showHDRZones(_ page: Int, profile: Profile, force: Bool) {
+        guard force || hdrPage != page, let s = profile.hdrSpots?[page == 0 ? "left" : "right"], s.count == 2 else { return }
+        mouseActions.append(.clickAt(x: s[0], y: s[1], count: Self.hdrArrowClicks))
+        hdrPage = page
+    }
+    static let hdrZoneNames = ["Black", "Dark", "Shadow", "Light", "Highlight", "Specular", "Global"]
+
     /// Custom build: banks as they were before a held bank button was pressed, by button.
     private var bankSaved: [Int: (banks: [String: Int], all: [String: Int])] = [:]
 
@@ -770,13 +828,14 @@ struct Mapper {
         for (button, bit) in PanelReport.ledBit {
             let a = layout.flatMap { $0.lookup(Control.button(button).key, bank: bank(of: .button(button), layout: $0), shifted: false) }
             let on = pressed.contains(button)
-                || (a?.type == .shift && shiftHeld > 0) || (a?.type == .fine && fineHeld > 0)
+                || (a?.type == .fine && fineHeld > 0)
                 || (a?.type == .mode && mode != nil && a?.tangentID == mode)
                 || (a?.type == .speed && wheelSpeed[a?.ball ?? -1] != nil)
                 || (a?.type == .pointer && pointer[a?.ball ?? Self.pointerWheelDefault] != nil)
                 || (a?.type == .modifier && heldModifiers[button] != nil)
             let bankOn = a.map { ($0.toggle == true || $0.hold == true) && bankIsOn($0, button: button) } ?? false  // custom build
-            if on || bankOn { mask |= 1 << UInt64(bit) }
+            let shiftOn = a.map { $0.type == .shift && ($0.layer == 2 ? shift2Held : shiftHeld) > 0 } ?? false
+            if on || bankOn || shiftOn { mask |= 1 << UInt64(bit) }
         }
         return mask
     }
@@ -878,7 +937,7 @@ struct Mapper {
                     if a.toggle == true { if pressed { n = n > 0 ? 0 : 1 } }
                     else { n = max(0, n + (pressed ? 1 : -1)) }
                 }
-                if a.type == .shift { change(&shiftHeld) } else { change(&fineHeld) }
+                if a.type == .shift { if a.layer == 2 { change(&shift2Held) } else { change(&shiftHeld) } } else { change(&fineHeld) }
                 return []
             }
             if pressed { held[i] = assignment(.button(i)) }
@@ -931,7 +990,11 @@ struct Mapper {
                 return []
             }
             if a.type == .screenClick {  // custom build
-                if pressed, let s = a.spot, s.count == 2 { mouseActions.append(.clickAt(x: s[0], y: s[1])) }
+                if pressed, let s = a.spot, s.count == 2 { mouseActions.append(.clickAt(x: s[0], y: s[1], count: 1)) }
+                return []
+            }
+            if a.type == .hdrZones {  // custom build: show Resolve's left or right three HDR zones
+                if pressed { showHDRZones(a.step ?? -1 < 0 ? 0 : 1, profile: profile, force: true) }
                 return []
             }
             if a.type == .speed {
@@ -985,6 +1048,24 @@ struct Mapper {
             switch c {  // a Speed button on this wheel, or on all wheels
             case .ballX(let w), .ballY(let w), .ring(let w): fine *= (wheelSpeed[w] ?? 1) * (wheelSpeed[-1] ?? 1)
             default: break
+            }
+            if a.type == .mouseScroll {  // custom build: scroll wherever the pointer is
+                var perCount = Self.scrollPixels
+                if case .knob = c { perCount *= Self.knobScrollFactor }
+                let total = (scrollRest[c.key] ?? 0) + u * perCount * (a.sensitivity ?? 1) * Self.boost(u, a.acceleration) * sign * fine
+                let whole = total.rounded(.towardZero)
+                scrollRest[c.key] = total - whole
+                if whole != 0 { mouseActions.append(.scroll(Int(whole))) }
+                return []
+            }
+            if a.type == .hdrExposure {  // custom build: drag that zone's Exp, showing its three zones first
+                let z = min(6, max(0, a.zone ?? 0))
+                let key = z == 6 ? "global" : "exp\(z % 3 + 1)"
+                guard let s = profile.hdrSpots?[key], s.count == 2 else { return [] }
+                if z < 6 { showHDRZones(z / 3, profile: profile, force: false) }
+                let d = u * Self.dragPoints(c) * (a.sensitivity ?? 1) * Self.boost(u, a.acceleration) * sign * fine
+                mouseActions.append(.drag(x: s[0], y: s[1], dx: d, dy: 0))
+                return []
             }
             if a.type == .screenDrag {  // custom build: balls drag X/Y, rings and knobs left/right
                 guard let s = a.spot, s.count == 2 else { return [] }

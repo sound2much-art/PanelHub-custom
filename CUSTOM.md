@@ -71,6 +71,14 @@ acceleration 2, upstream's tuned values).
   while its bank is on. Bank menu > "Set Up Shift 2 on LOOP and ◢" makes bank 2 if needed and puts it on
   LOOP (works like USER) and ◢ (works like ◤). Bank 2 = the Shift 2 layer, edited from the Bank menu.
 
+- custom.7 (nana): Shift 2 is its own layer (`Layout.shift2`, `Bank.shift2`; a Shift button with `layer` 2;
+  Shift 2 wins when both are on). Mapping's toolbar: Normal / Shift held 1 / Shift held 2. custom.6's bank-2
+  "Shift 2" buttons are migrated on load (`Profile.migrateShift2`). "HDR wheel exposure" (knob or ring:
+  Black ... Specular, Global) drags that zone's Exp; "HDR zones page" (button) shows the left or right three zones
+  by clicking the bank arrow 6 times; spots in `Profile.hdrSpots`, picked once in Mapping. "Mouse scroll" is
+  its own option for rings and knobs (the Mouse ball's Ring scroll is gone from the UI). Slider values in
+  Mapping can be clicked and typed (NumberField).
+
 ## Build and install on the Mac
 
 Needs Xcode Command Line Tools and, once, the self-signed certificate "Panel Hub Local Signing"
