@@ -432,6 +432,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Custom build: modifier keys first, so clicks and keys in this batch carry them.
         MouseSender.setModifiers(m.modifierFlags, for: m.element ? "element" : "micro")
         if !m.mouseActions.isEmpty { MouseSender.smoothing = m.pointerSmooth }
+        if m.mouseActions.contains(where: \.isSpot), let name = app {  // Drag / Click on screen: the preset's app's window
+            if MouseSender.spotApp.map({ $0.isTerminated || $0.localizedName != name }) ?? true {
+                MouseSender.spotApp = AppMenus.running(profiles[name] ?? Profile(app: name, layouts: [:]))
+            }
+        }
         m.mouseActions.forEach(MouseSender.post)
         m.mouseActions = []
         m.keyPresses.forEach(KeySender.post)

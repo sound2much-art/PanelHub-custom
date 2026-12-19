@@ -345,7 +345,8 @@ extension UInt32 {
 /// What one control does. Stored in JSON as {"type": "parameter", "id": "0x00033002", ...}.
 struct Assignment: Codable, Equatable {
     enum Kind: String, Codable { case parameter, reset, resetBall, resetRing, action, menu, mode, shift, fine, element, keys, menuItem, speed, streamDeck, bank,
-        click, modifier, pointer }  // custom build: mouse click, held modifier keys, ball as mouse pointer
+        click, modifier, pointer,  // custom build: mouse click, held modifier keys, ball as mouse pointer
+        screenDrag, screenClick }  // custom build: drag / click a spot in the app's window (HDR palette, Warp Engine style)
     var type: Kind
     var id: String?             // hex Tangent ID for parameter/reset/action/menu/mode; streamDeck: the MCP Deck action's ID
     var ball: Int?              // resetBall / resetRing: resets what ball n (X, Y) or ring n is assigned to; speed: wheel n, nil = all
@@ -372,6 +373,7 @@ struct Assignment: Codable, Equatable {
     var scroll: Double?         // pointer: ring scroll speed, default 1, 0 = the ring does nothing
     var smooth: Double?         // pointer (Mouse ball): ms the pointer trails the ball to glide between the panel's
                                 // bursts, nil = Mapper.pointerSmoothDefault, 0 = move at each report
+    var spot: [Double]?         // screenDrag / screenClick: [x, y] points from the top-left of the app's main window
                                 // (pointer's `ball` = the wheel that becomes the mouse, nil = Gain;
                                 //  sensitivity / acceleration = pointer speed / curve; invert = scroll direction)
 
@@ -392,6 +394,10 @@ enum MouseAction: Equatable {
     case move(dx: Double, dy: Double)   // points, screen direction (+y = down)
     case scroll(Int)                    // pixels, + = content moves down (like a wheel turned away)
     case button(Int, down: Bool)        // 0 left, 1 right, 2 middle
+    case drag(x: Double, y: Double, dx: Double, dy: Double)  // drag from a spot in the app's window, points
+    case clickAt(x: Double, y: Double)  // click a spot in the app's window, then the pointer goes back
+
+    var isSpot: Bool { switch self { case .drag, .clickAt: return true; default: return false } }
 }
 
 /// Custom build: one axis of the Mouse ball, replayed a little late and drawn as straight lines between
@@ -614,6 +620,9 @@ struct Mapper {
     private(set) var pointerSmooth = Mapper.pointerSmoothDefault / 1000
     /// The wheel a new "Mouse pointer" button takes: the right ball (Gain).
     static let pointerWheelDefault = 2
+    /// Drag on screen: points per count at sensitivity 1. Balls and rings: 1 (a ring ~300 a turn);
+    /// knobs (4096 counts a turn): 0.1, about 400 points a turn. First guesses, tuned by feel.
+    static func dragPoints(_ c: Control) -> Double { if case .knob = c { return 0.1 } else { return 1 } }
 
     /// The wheel a ball axis or ring belongs to.
     static func wheel(_ c: Control) -> Int? {
@@ -899,6 +908,10 @@ struct Mapper {
                 runMouse(a, button: index, pressed: pressed)
                 return []
             }
+            if a.type == .screenClick {  // custom build
+                if pressed, let s = a.spot, s.count == 2 { mouseActions.append(.clickAt(x: s[0], y: s[1])) }
+                return []
+            }
             if a.type == .speed {
                 let w = a.ball ?? -1
                 if a.toggle == true { if pressed { wheelSpeed[w] = wheelSpeed[w] == nil ? a.speed ?? Self.wheelSpeedDefault : nil } }
@@ -950,6 +963,13 @@ struct Mapper {
             switch c {  // a Speed button on this wheel, or on all wheels
             case .ballX(let w), .ballY(let w), .ring(let w): fine *= (wheelSpeed[w] ?? 1) * (wheelSpeed[-1] ?? 1)
             default: break
+            }
+            if a.type == .screenDrag {  // custom build: balls drag X/Y, rings and knobs left/right
+                guard let s = a.spot, s.count == 2 else { return [] }
+                let d = u * Self.dragPoints(c) * (a.sensitivity ?? 1) * Self.boost(u, a.acceleration) * sign * fine
+                if case .ballY = c { mouseActions.append(.drag(x: s[0], y: s[1], dx: 0, dy: -d)) }
+                else { mouseActions.append(.drag(x: s[0], y: s[1], dx: d, dy: 0)) }
+                return []
             }
             if a.type == .keys {
                 let counts: Double, perKey: Double

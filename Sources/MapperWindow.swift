@@ -249,6 +249,48 @@ final class MapperModel: ObservableObject {
         edit { $0.assign(a, to: c.key, layout: layout, shift: shift, bank: bank) }
     }
 
+    // MARK: Custom build: pick a spot in the app's window (Drag / Click on screen)
+
+    /// The controls waiting for a click in the app's window.
+    @Published private(set) var picking: [Control] = []
+    @Published var pickNote: String?
+    private var pickMonitor: Any?
+    private var pickTimeout: DispatchWorkItem?
+
+    /// The next click in the app's main window becomes these controls' spot (in this layer and bank).
+    func pickSpot(for controls: [Control]) {
+        cancelPick()
+        guard let running = AppMenus.running(profile ?? Profile(app: app, layouts: [:])) else {
+            pickNote = "Start \(app) first."
+            return
+        }
+        pickNote = nil
+        picking = controls
+        let pid = running.processIdentifier
+        pickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
+            guard let self, !self.picking.isEmpty, let p = e.cgEvent?.location else { return }
+            guard let w = MouseSender.mainWindow(of: pid), w.contains(p) else {
+                self.pickNote = "That wasn't in \(self.app)'s main window. Click the control there."
+                return
+            }
+            let spot = [(p.x - w.minX).rounded(), (p.y - w.minY).rounded()]
+            for c in self.picking { if var a = self.assignment(c) { a.spot = spot; self.set(a, for: c) } }
+            self.pickNote = nil
+            self.cancelPick()
+        }
+        let t = DispatchWorkItem { [weak self] in self?.cancelPick() }
+        pickTimeout = t
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: t)
+    }
+
+    func cancelPick() {
+        if let m = pickMonitor { NSEvent.removeMonitor(m) }
+        pickMonitor = nil
+        pickTimeout?.cancel()
+        pickTimeout = nil
+        picking = []
+    }
+
     func edit(_ change: (inout Profile) -> Void) {
         remember()
         objectWillChange.send()
@@ -345,6 +387,7 @@ final class MapperModel: ObservableObject {
     func wheel(_ ball: Int) -> String? {
         let ax = assignment(.ballX(ball)), ay = assignment(.ballY(ball))
         if ax?.type == .pointer { return "Mouse" }  // custom build
+        if ax?.type == .screenDrag { return ax?.name.flatMap { $0.isEmpty ? nil : $0 } ?? "Drag on screen" }
         if ax?.type == .element, ax?.panel == "tk", let n = ax?.number {  // Resolve: Tk encoders 0/1, 3/4, 6/7
             return n % 3 == 0 && n < 9 && ay?.panel == "tk" && ay?.number == n + 1 ? Self.resolveWheels[n / 3] : "Custom"
         }
@@ -390,6 +433,9 @@ final class MapperModel: ObservableObject {
             let k = ModifierBits.label(a.mods ?? 0)
             return k.isEmpty ? "Modifier keys: not chosen" : "Hold " + k
         case .pointer: return "Mouse: " + PanelLayout.ballName(a.ball ?? Mapper.pointerWheelDefault).lowercased()
+        case .screenDrag, .screenClick:
+            if let n = a.name, !n.isEmpty { return n }
+            return a.spot == nil ? "Spot: not picked" : a.type == .screenDrag ? "Drag on screen" : "Click on screen"
         case .resetBall: return "Reset \(PanelLayout.ballName(a.ball ?? 0).lowercased())"
         case .resetRing: return "Reset \(PanelLayout.ringName(a.ball ?? 0).lowercased())"
         default:
@@ -1082,12 +1128,36 @@ struct BallEditor: View {
                 }
                 Divider()
                 Button("Mouse") { setMouse() }  // custom build: the ball moves the Mac's pointer
+                Button("Drag on screen") {  // custom build: the ball drags a spot (an HDR wheel)
+                    KeySender.askIfNeeded()
+                    let a = Assignment(type: .screenDrag, spot: x?.type == .screenDrag ? x?.spot : nil)
+                    model.set(a, for: .ballX(ball))
+                    model.set(a, for: .ballY(ball))
+                }
             } label: {
                 Text(model.wheel(ball) ?? "Nothing").frame(maxWidth: .infinity, alignment: .leading)
             }
             .focusable(false)   // no focus ring when the inspector shows
             if let m = x, m.type == .pointer {
                 mouseSliders(m)
+            } else if let m = x, m.type == .screenDrag {
+                HStack {
+                    Text("Name").foregroundStyle(Theme.text2)
+                    TextField("Shadow wheel", text: Binding(get: { m.name ?? "" }, set: { v in
+                        for c in [Control.ballX(ball), .ballY(ball)] {
+                            if var a = model.assignment(c) { a.name = v.isEmpty ? nil : v; model.set(a, for: c) }
+                        }
+                    }))
+                    .textFieldStyle(.roundedBorder)
+                }
+                SpotPicker(controls: [.ballX(ball), .ballY(ball)], spot: m.spot, drag: true, model: model)
+                SensitivityRow(value: m.sensitivity ?? 1, set: { v in
+                    for c in [Control.ballX(ball), .ballY(ball)] {
+                        if var a = model.assignment(c) { a.sensitivity = v; model.set(a, for: c) }
+                    }
+                })
+                Toggle("Invert left / right", isOn: invert(.ballX(ball)))
+                Toggle("Invert up / down", isOn: invert(.ballY(ball)))
             } else if x != nil || y != nil {
                 SensitivityRow(value: x?.sensitivity ?? y?.sensitivity ?? 1, set: { v in
                     for c in [Control.ballX(ball), .ballY(ball)] {
@@ -1206,6 +1276,7 @@ struct AssignmentEditor: View {
             if menus { k.append((.menu, "Menu (step through)")) }
             if resolve { k.append((.element, elementTitle)) }
             k.append((.keys, "Keyboard keys"))
+            k.append((.screenDrag, "Drag on screen"))  // custom build
         } else {
             if resolve { k.append((.element, elementTitle)) }
             if !(c?.actions.isEmpty ?? true) { k.append((.action, "Action")) }
@@ -1222,7 +1293,7 @@ struct AssignmentEditor: View {
     }
 
     /// Custom build: the mouse kinds, for buttons.
-    static let mouseKinds: [(Assignment.Kind?, String)] = [(.click, "Mouse click"), (.modifier, "Hold modifier keys")]
+    static let mouseKinds: [(Assignment.Kind?, String)] = [(.click, "Mouse click"), (.modifier, "Hold modifier keys"), (.screenClick, "Click on screen")]
     // (A ball becomes the mouse from its own Colour wheel menu; the old on/off "Mouse pointer" button still works if set.)
 
     /// What a newly chosen kind starts with.
@@ -1250,7 +1321,7 @@ struct AssignmentEditor: View {
                 get: { Self.group(a?.type) },
                 set: { k in if k != Self.group(a?.type) {
                     var b = k.map(Self.starter)
-                    if let k, [.click, .modifier, .pointer].contains(k) { KeySender.askIfNeeded() }  // custom build
+                    if let k, [.click, .modifier, .pointer, .screenDrag, .screenClick].contains(k) { KeySender.askIfNeeded() }  // custom build
                     b?.title = a?.title   // the button keeps its display name
                     model.set(b, for: control)
                 } })) {
@@ -1285,7 +1356,7 @@ struct AssignmentEditor: View {
                     }
                     .help("Shown on the drawing and the on-screen label instead of the action's name. Leave empty for the action's name.")
                 }
-                if movement && [.parameter, .menu, .element, .keys].contains(a.type) {
+                if movement && [.parameter, .menu, .element, .keys, .screenDrag].contains(a.type) {
                     SensitivityRow(value: a.sensitivity ?? 1) { v in
                         var b = a; b.sensitivity = v; model.set(b, for: control)
                     }
@@ -1508,6 +1579,19 @@ struct AssignmentEditor: View {
                 .font(.caption).foregroundStyle(Theme.text2)
             ledNote
             accessibilityLink
+        case .screenDrag, .screenClick:
+            if movement {
+                HStack {
+                    Text("Name").foregroundStyle(Theme.text2)
+                    TextField("Shadow Exp", text: Binding(get: { a.name ?? "" }, set: { v in
+                        var b = a; b.name = v.isEmpty ? nil : v; model.set(b, for: control)
+                    }))
+                    .textFieldStyle(.roundedBorder)
+                }
+                .help("Shown on the drawing and the on-screen label")
+            }
+            SpotPicker(controls: [control], spot: a.spot, drag: a.type == .screenDrag, model: model)
+            accessibilityLink
         case .shift, .fine, .speed:
             if a.type == .speed {
                 Picker("Wheel", selection: Binding(get: { a.ball ?? -1 }, set: { v in
@@ -1607,6 +1691,33 @@ struct AssignmentEditor: View {
         b.id = String(format: "0x%08X", id)
         b.name = name
         model.set(b, for: control)
+    }
+}
+
+/// Custom build: where a Drag / Click on screen acts, picked by clicking the control in the app.
+struct SpotPicker: View {
+    let controls: [Control]
+    let spot: [Double]?
+    let drag: Bool
+    @ObservedObject var model: MapperModel
+
+    var body: some View {
+        HStack {
+            if model.picking == controls {
+                Text("Now click the control in \(model.app)…").foregroundStyle(Theme.accent)
+                Spacer()
+                Button("Cancel") { model.cancelPick() }
+            } else {
+                Text(spot.map { "Spot: \(Int($0[0])), \(Int($0[1])) in \(model.app)'s window" } ?? "No spot yet")
+                    .foregroundStyle(spot == nil ? Color.orange : Theme.text2)
+                Spacer()
+                Button(spot == nil ? "Pick Spot" : "Pick Again") { model.pickSpot(for: controls) }
+            }
+        }
+        if let n = model.pickNote { Text(n).font(.caption).foregroundStyle(.orange) }
+        Text(drag ? "Turning this presses the mouse on the spot and drags (a ball up/down and left/right, a ring or knob left/right), like your hand on a mouse, then puts the pointer back. For Resolve's HDR wheels: the wheel for a ball, the Exp or Sat number for a ring or knob. Only while \(model.app) is in front; if its layout or window size changes, pick again."
+             : "Pressing it clicks the spot, then puts the pointer back. For Resolve's HDR palette: the arrows that bank to the other zones. Only while \(model.app) is in front; if its layout or window size changes, pick again.")
+            .font(.caption).foregroundStyle(Theme.text2)
     }
 }
 

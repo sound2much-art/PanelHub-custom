@@ -59,6 +59,13 @@ acceleration 2, upstream's tuned values).
   slider "Smoothing", 0 = off) as straight lines between bursts, and MouseSender sends one X+Y event 240 times a
   second while gliding. The pointer moves by fractions of a point (a Retina pixel is half a point).
 
+- Drag / Click on screen (custom.5), like Tangent's Warp Engine: Resolve gives Tangent panels no HDR palette
+  (or Color Slice), so a ball, ring or knob can drag a spot in the app's main window (ball X/Y, ring/knob
+  left/right) and a button can click one. Spots are picked in Mapping ("Pick Spot", then click the control
+  in the app; NSEvent global monitor) and stored as `spot` = [x, y] from the top-left of the app's largest
+  window (CGWindowList). MouseSender presses on the spot, drags, lets go 0.3 s after the last move and puts
+  the pointer back; only while the app is in front. A Mini-style HDR layout goes on a bank.
+
 ## Build and install on the Mac
 
 Needs Xcode Command Line Tools and, once, the self-signed certificate "Panel Hub Local Signing"

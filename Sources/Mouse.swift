@@ -26,6 +26,8 @@ enum MouseSender {
     static func post(_ a: MouseAction) {
         switch a {
         case .move(let dx, let dy): glide(dx, dy)
+        case .drag(let x, let y, let dx, let dy): drag(x, y, dx, dy)
+        case .clickAt(let x, let y): click(x, y)
         case .scroll(let px): scroll(px)
         case .button(let b, let isDown): button(b, down: isDown)
         }
@@ -46,6 +48,7 @@ enum MouseSender {
         apply()
         remainder = .zero
         stopGliding()
+        letGo()
     }
 
     private static var location: CGPoint { CGEvent(source: nil)?.location ?? .zero }
@@ -163,6 +166,91 @@ enum MouseSender {
         if screens.contains(where: { $0.contains(p) }) { return p }
         let home = screens.first { $0.contains(from) } ?? screens[0]
         return CGPoint(x: min(max(p.x, home.minX), home.maxX - 1), y: min(max(p.y, home.minY), home.maxY - 1))
+    }
+
+    // MARK: Spots in the app's window (Drag / Click on screen)
+    // Like Tangent's Warp Engine: Resolve gives panels no HDR palette, so the panel works its on-screen controls.
+    // A drag presses the mouse on the spot, follows the control, lets go 0.3 s after the last move and puts
+    // the pointer back where it was. Only while the spot's app is in front, so nothing else gets clicked.
+
+    /// The app the spots belong to (the preset's app). App sets it before spot actions.
+    static var spotApp: NSRunningApplication?
+    private static var grab: (spot: CGPoint, at: CGPoint, home: CGPoint)?
+    private static var grabEnd: DispatchWorkItem?
+    private static let grabHold = 0.3
+
+    /// An app's main window (its largest normal window), in screen points from the top-left.
+    static func mainWindow(of pid: pid_t) -> CGRect? {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return nil }
+        var best: CGRect?
+        for w in list where (w[kCGWindowOwnerPID as String] as? Int).map(pid_t.init) == pid
+                && (w[kCGWindowLayer as String] as? Int) == 0 {
+            guard let b = w[kCGWindowBounds as String] as? NSDictionary,
+                  let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { continue }
+            if best.map({ r.width * r.height > $0.width * $0.height }) ?? true { best = r }
+        }
+        return best
+    }
+
+    /// Where a spot is on screen now; nil unless its app is in front and the spot is inside its window.
+    private static func screenPoint(_ x: Double, _ y: Double) -> CGPoint? {
+        guard let app = spotApp, app.isActive, let w = mainWindow(of: app.processIdentifier) else { return nil }
+        let p = CGPoint(x: w.minX + x, y: w.minY + y)
+        return w.contains(p) ? p : nil
+    }
+
+    private static func send(_ type: CGEventType, at p: CGPoint, delta: (Int64, Int64) = (0, 0)) {
+        guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left) else { return }
+        if type == .leftMouseDown || type == .leftMouseUp { e.setIntegerValueField(.mouseEventClickState, value: 1) }
+        e.setIntegerValueField(.mouseEventDeltaX, value: delta.0)
+        e.setIntegerValueField(.mouseEventDeltaY, value: delta.1)
+        e.flags = flags
+        e.post(tap: .cghidEventTap)
+    }
+
+    private static func drag(_ x: Double, _ y: Double, _ dx: Double, _ dy: Double) {
+        guard down.isEmpty else { return }  // a panel button holds the mouse
+        let spot = CGPoint(x: x, y: y)
+        if let g = grab, g.spot != spot { letGo() }
+        if grab == nil {
+            guard let p = screenPoint(x, y) else { return }
+            let home = location
+            send(.mouseMoved, at: p)
+            send(.leftMouseDown, at: p)
+            grab = (spot, p, home)
+        }
+        guard var g = grab else { return }
+        let to = CGPoint(x: g.at.x + dx, y: g.at.y + dy)
+        let delta = (Int64(to.x.rounded()) - Int64(g.at.x.rounded()), Int64(to.y.rounded()) - Int64(g.at.y.rounded()))
+        g.at = to
+        grab = g
+        send(.leftMouseDragged, at: to, delta: delta)
+        grabEnd?.cancel()
+        let w = DispatchWorkItem { letGo() }
+        grabEnd = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + grabHold, execute: w)
+    }
+
+    /// Let go of a drag and put the pointer back.
+    private static func letGo() {
+        grabEnd?.cancel()
+        grabEnd = nil
+        guard let g = grab else { return }
+        grab = nil
+        send(.leftMouseUp, at: g.at)
+        send(.mouseMoved, at: g.home)
+        aim = nil
+    }
+
+    private static func click(_ x: Double, _ y: Double) {
+        letGo()
+        guard down.isEmpty, let p = screenPoint(x, y) else { return }
+        let home = location
+        send(.mouseMoved, at: p)
+        send(.leftMouseDown, at: p)
+        send(.leftMouseUp, at: p)
+        send(.mouseMoved, at: home)
     }
 
     // MARK: Buttons and scrolling

@@ -555,5 +555,30 @@ glideX.add(-3, at: 2.5)
 glideX.reset()
 check(glideX.idle && near(glideX.take(at: 3), 0), "reset drops what's left")
 
+// Custom build: Drag / Click on screen (HDR palette): spots in the app's window, nothing sent to the app
+let spotProfile = Profile(app: "DaVinci Resolve", layouts: ["default": Layout(controls: [
+    "knob 0": Assignment(type: .screenDrag, spot: [100, 200]),
+    "ball 1 x": Assignment(type: .screenDrag, spot: [300, 400]),
+    "ball 1 y": Assignment(type: .screenDrag, invert: true, spot: [300, 400]),
+    "button 30": Assignment(type: .screenClick, spot: [50, 60]),
+    "button 31": Assignment(type: .screenClick),
+])])
+var spotMapper = Mapper()
+let spotTime = Date().addingTimeInterval(200)
+check(spotMapper.handle(.move(.knob(0), 360 * 10), profile: spotProfile, mode: nil, controls: nil, now: spotTime).isEmpty
+      && spotMapper.mouseActions == [.drag(x: 100, y: 200, dx: 10 * Mapper.dragPoints(.knob(0)), dy: 0)], "knob drags its spot left/right: \(spotMapper.mouseActions)")
+spotMapper.mouseActions = []
+_ = spotMapper.handle(.move(.ballX(1), 3), profile: spotProfile, mode: nil, controls: nil, now: spotTime)
+_ = spotMapper.handle(.move(.ballY(1), 2), profile: spotProfile, mode: nil, controls: nil, now: spotTime)
+check(spotMapper.mouseActions == [.drag(x: 300, y: 400, dx: 3, dy: 0), .drag(x: 300, y: 400, dx: 0, dy: 2)], "ball drags X and Y (up = up, Y inverted here): \(spotMapper.mouseActions)")
+check(spotMapper.mouseActions.allSatisfy(\.isSpot), "drags are spot actions")
+spotMapper.mouseActions = []
+check(spotMapper.handle(.button(30, pressed: true), profile: spotProfile, mode: nil, controls: nil, now: spotTime).isEmpty
+      && spotMapper.handle(.button(30, pressed: false), profile: spotProfile, mode: nil, controls: nil, now: spotTime).isEmpty
+      && spotMapper.mouseActions == [.clickAt(x: 50, y: 60)], "button clicks its spot once: \(spotMapper.mouseActions)")
+spotMapper.mouseActions = []
+_ = spotMapper.handle(.button(31, pressed: true), profile: spotProfile, mode: nil, controls: nil, now: spotTime)
+check(spotMapper.mouseActions.isEmpty, "no spot picked: nothing")
+
 if failures > 0 { print("\(failures) test(s) failed"); exit(1) }
 print("tests ok")
