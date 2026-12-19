@@ -273,7 +273,7 @@ final class MapperModel: ObservableObject {
                 self.pickNote = "That wasn't in \(self.app)'s main window. Click the control there."
                 return
             }
-            let spot = [(p.x - w.minX).rounded(), (p.y - w.minY).rounded()]
+            let spot: [Double] = [Double((p.x - w.minX).rounded()), Double((p.y - w.minY).rounded())]
             for c in self.picking { if var a = self.assignment(c) { a.spot = spot; self.set(a, for: c) } }
             self.pickNote = nil
             self.cancelPick()
