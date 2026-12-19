@@ -513,7 +513,7 @@ _ = mousePress(22, &mouseMap)
 mouseMap.releaseMouse()
 check(mouseMap.modifierFlags == 0 && !mouseMap.isPointer(.ballX(2)) && mouseMap.leds(profile: mouseProfile, mode: nil) & bit(22) == 0, "releaseMouse clears everything")
 check(ModifierBits.label(ModifierBits.command | ModifierBits.shift | ModifierBits.control) == "⌃⇧⌘", "modifier label in macOS order")
-// Custom build: a ball set to Mouse (Shift layer), its ring scrolling only when Ring scroll is on
+// Custom build: a ball set to Mouse (Shift layer), its ring ballMouseScroll only when Ring scroll is on
 let mouseBall = Assignment(type: .pointer, acceleration: nil, name: "Mouse", scroll: 0)
 var ballMouseProfile = Profile(app: "DaVinci Resolve", layouts: ["default": Layout(controls: [
     "button 22": Assignment(type: .shift, toggle: true),
@@ -521,24 +521,24 @@ var ballMouseProfile = Profile(app: "DaVinci Resolve", layouts: ["default": Layo
     "ball 2 y": Assignment(type: .element, panel: "tk", number: 7),
     "ring 2": Assignment(type: .element, panel: "tk", number: 8),
 ], shift: ["ball 2 x": mouseBall, "ball 2 y": mouseBall, "ring 2": Assignment(type: .element, panel: "mf", number: 2)])])
-var bm = Mapper()
-let tb = Date().addingTimeInterval(100)
-check(!bm.handle(.move(.ballX(2), 3), profile: ballMouseProfile, mode: nil, controls: nil, now: tb).isEmpty && bm.mouseActions.isEmpty, "normal layer: ball grades")
-_ = mousePress(22, &bm, ballMouseProfile)
-check(bm.handle(.move(.ballX(2), 4), profile: ballMouseProfile, mode: nil, controls: nil, now: tb).isEmpty
-      && bm.mouseActions == [.move(dx: 4 * Mapper.pointerPoints, dy: 0)], "Shift layer: Mouse ball moves the pointer only: \(bm.mouseActions)")
-bm.mouseActions = []
-let jog = bm.handle(.move(.ring(2), 5), profile: ballMouseProfile, mode: nil, controls: nil, now: tb.addingTimeInterval(1)).map(cmdAndFields)
-check(jog.first?.0 == Hub.encoderChange && bm.mouseActions.isEmpty, "Ring scroll off: the ring keeps its jog")
-check(bm.handles(.move(.ballY(2), 1), profile: ballMouseProfile, mode: nil) && bm.movesMouse(.ballY(2), layout: ballMouseProfile.layouts["default"]!)
-      && !bm.movesMouse(.ring(2), layout: ballMouseProfile.layouts["default"]!), "Mouse ball handled, ring not while scroll is off")
-var scrolling = mouseBall; scrolling.scroll = 2; scrolling.invert = true
-ballMouseProfile.assign(scrolling, to: "ball 2 x", layout: "default", shift: true)
-check(bm.handle(.move(.ring(2), 5), profile: ballMouseProfile, mode: nil, controls: nil, now: tb.addingTimeInterval(2)).isEmpty
-      && bm.mouseActions == [.scroll(-40)], "Ring scroll on: the ring scrolls (inverted) instead: \(bm.mouseActions)")
-bm.mouseActions = []
-_ = mousePress(22, &bm, ballMouseProfile)
-check(!bm.handle(.move(.ring(2), 5), profile: ballMouseProfile, mode: nil, controls: nil, now: tb.addingTimeInterval(3)).isEmpty && bm.mouseActions.isEmpty, "Shift off: ring grades again")
+var ballMouseMapper = Mapper()
+let ballMouseTime = Date().addingTimeInterval(100)
+check(!ballMouseMapper.handle(.move(.ballX(2), 3), profile: ballMouseProfile, mode: nil, controls: nil, now: ballMouseTime).isEmpty && ballMouseMapper.mouseActions.isEmpty, "normal layer: ball grades")
+_ = mousePress(22, &ballMouseMapper, ballMouseProfile)
+check(ballMouseMapper.handle(.move(.ballX(2), 4), profile: ballMouseProfile, mode: nil, controls: nil, now: ballMouseTime).isEmpty
+      && ballMouseMapper.mouseActions == [.move(dx: 4 * Mapper.pointerPoints, dy: 0)], "Shift layer: Mouse ball moves the pointer only: \(ballMouseMapper.mouseActions)")
+ballMouseMapper.mouseActions = []
+let ballMouseJog = ballMouseMapper.handle(.move(.ring(2), 5), profile: ballMouseProfile, mode: nil, controls: nil, now: ballMouseTime.addingTimeInterval(1)).map(cmdAndFields)
+check(ballMouseJog.first?.0 == Hub.encoderChange && ballMouseMapper.mouseActions.isEmpty, "Ring scroll off: the ring keeps its ballMouseJog")
+check(ballMouseMapper.handles(.move(.ballY(2), 1), profile: ballMouseProfile, mode: nil) && ballMouseMapper.movesMouse(.ballY(2), layout: ballMouseProfile.layouts["default"]!)
+      && !ballMouseMapper.movesMouse(.ring(2), layout: ballMouseProfile.layouts["default"]!), "Mouse ball handled, ring not while scroll is off")
+var ballMouseScroll = mouseBall; ballMouseScroll.scroll = 2; ballMouseScroll.invert = true
+ballMouseProfile.assign(ballMouseScroll, to: "ball 2 x", layout: "default", shift: true)
+check(ballMouseMapper.handle(.move(.ring(2), 5), profile: ballMouseProfile, mode: nil, controls: nil, now: ballMouseTime.addingTimeInterval(2)).isEmpty
+      && ballMouseMapper.mouseActions == [.scroll(-40)], "Ring scroll on: the ring scrolls (inverted) instead: \(ballMouseMapper.mouseActions)")
+ballMouseMapper.mouseActions = []
+_ = mousePress(22, &ballMouseMapper, ballMouseProfile)
+check(!ballMouseMapper.handle(.move(.ring(2), 5), profile: ballMouseProfile, mode: nil, controls: nil, now: ballMouseTime.addingTimeInterval(3)).isEmpty && ballMouseMapper.mouseActions.isEmpty, "Shift off: ring grades again")
 
 
 if failures > 0 { print("\(failures) test(s) failed"); exit(1) }
