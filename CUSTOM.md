@@ -136,6 +136,8 @@ acceleration 2, upstream's tuned values).
   three, right three, or a toggle between the two threes. Bank menu: "Set Up OFFSET Toggle": OFFSET toggles the
   balls to bank 2, where the right ball is the Element Mf ball (Offset in Resolve, assumed) and its ring the
   Primary page's Master Offset knob.
+- custom.16: the Offset toggle is also a link on any button's card in Resolve ("Make it the Offset toggle"),
+  where nana looked for it.
 
 ## Build and install on the Mac
 

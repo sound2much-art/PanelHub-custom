@@ -206,17 +206,17 @@ final class MapperModel: ObservableObject {
     /// Custom build (nana: "a toggle for the offset like on the controller"): OFFSET (button 13) toggles the balls
     /// to bank 2, where the right ball is Resolve's Offset wheel (Element Mf ball) and its ring Master Offset.
     /// Bank 2 can be changed from the Bank menu like any bank (the HDR Global wheel, for instance).
-    func setUpOffset() {
+    func setUpOffset(button: Int = 13) {
         edit { p in
             if (p.layouts[layout] ?? p.layouts[Profile.defaultLayout] ?? Layout()).bankCount < 2 { _ = p.addBank(layout: layout) }
             var toggle = Assignment(type: .bank)
             toggle.bank = 2; toggle.group = "balls"; toggle.toggle = true; toggle.title = "Offset"
-            p.assign(toggle, to: Control.button(13).key, layout: layout, shift: false, bank: 1)
+            p.assign(toggle, to: Control.button(button).key, layout: layout, shift: false, bank: 1)
             p.assign(Assignment(type: .element, panel: "mf", number: 0, name: "Offset wheel left/right"), to: Control.ballX(2).key, layout: layout, shift: false, bank: 2)
             p.assign(Assignment(type: .element, panel: "mf", number: 1, name: "Offset wheel up/down"), to: Control.ballY(2).key, layout: layout, shift: false, bank: 2)
             p.assign(Assignment(type: .element, panel: "kb", number: 8, page: [0, 1], name: "Primary · Master Offset"), to: Control.ring(2).key, layout: layout, shift: false, bank: 2)
         }
-        selected = .button(13)
+        selected = .button(button)
     }
     func removeBank() {
         let n = bank
@@ -1415,6 +1415,13 @@ struct AssignmentEditor: View {
                     ForEach(0..<Mapper.lightModes.count, id: \.self) { Text(Mapper.lightModes[$0].name).tag($0) }
                 }
                 .help("Automatic: Shift, Fine, Mouse and so on light while on, other buttons while pressed. The same in every layer.")
+            }
+            // Custom build (nana): any button can be the Offset toggle, OFFSET first of all.
+            if !movement, !model.element, model.app == "DaVinci Resolve", case .button(let i) = control,
+               !(a?.type == .bank && a?.group == "balls" && a?.toggle == true && a?.bank == 2) {
+                Button(i == 13 ? "Make it the Offset toggle (right ball and ring = Offset, like on the panel)"
+                       : "Make it an Offset toggle (right ball and ring = Offset)") { model.setUpOffset(button: i) }
+                    .buttonStyle(.link)
             }
             // Custom build: the transport wheel (playhead) in one click, for rings and knobs in Resolve.
             if movement, model.app == "DaVinci Resolve", !(a?.type == .element && a?.panel == "mf" && a?.number == 2) {
