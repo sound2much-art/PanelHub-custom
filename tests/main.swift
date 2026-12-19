@@ -540,6 +540,20 @@ ballMouseMapper.mouseActions = []
 _ = mousePress(22, &ballMouseMapper, ballMouseProfile)
 check(!ballMouseMapper.handle(.move(.ring(2), 5), profile: ballMouseProfile, mode: nil, controls: nil, now: ballMouseTime.addingTimeInterval(3)).isEmpty && ballMouseMapper.mouseActions.isEmpty, "Shift off: ring grades again")
 
+check(abs(ballMouseMapper.pointerSmooth - Mapper.pointerSmoothDefault / 1000) < 1e-9, "Mouse ball: default smoothing")
+
+// Custom build: the Mouse ball's glide between the panel's bursts
+func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 1e-9 }
+var glideX = PointerTrack()
+glideX.add(10, at: 1.0)                               // first report: glides in over one burst gap
+check(near(glideX.take(at: 0.95), 0) && near(glideX.take(at: 0.98), 5) && near(glideX.take(at: 1.0), 5) && glideX.idle, "glide in")
+glideX.add(4, at: 2.0); glideX.add(2, at: 2.006)      // two reports of one burst = one point
+check(near(glideX.take(at: 1.98), 3), "one burst: \(glideX.total)")
+glideX.add(8, at: 2.04)                               // next burst: a straight line to it
+check(near(glideX.take(at: 2.02), 7) && !glideX.idle && near(glideX.take(at: 2.5), 4) && glideX.idle && near(glideX.total, 24), "between bursts")
+glideX.add(-3, at: 2.5)
+glideX.reset()
+check(glideX.idle && near(glideX.take(at: 3), 0), "reset drops what's left")
 
 if failures > 0 { print("\(failures) test(s) failed"); exit(1) }
 print("tests ok")

@@ -370,6 +370,8 @@ struct Assignment: Codable, Equatable {
     var mouse: Int?             // click: 0 left (default), 1 right, 2 middle
     var mods: UInt?             // modifier: CGEvent/NSEvent modifier bits held while on (⌘ ⌥ ⌃ ⇧)
     var scroll: Double?         // pointer: ring scroll speed, default 1, 0 = the ring does nothing
+    var smooth: Double?         // pointer (Mouse ball): ms the pointer trails the ball to glide between the panel's
+                                // bursts, nil = Mapper.pointerSmoothDefault, 0 = move at each report
                                 // (pointer's `ball` = the wheel that becomes the mouse, nil = Gain;
                                 //  sensitivity / acceleration = pointer speed / curve; invert = scroll direction)
 
@@ -390,6 +392,50 @@ enum MouseAction: Equatable {
     case move(dx: Double, dy: Double)   // points, screen direction (+y = down)
     case scroll(Int)                    // pixels, + = content moves down (like a wheel turned away)
     case button(Int, down: Bool)        // 0 left, 1 right, 2 middle
+}
+
+/// Custom build: one axis of the Mouse ball, replayed a little late and drawn as straight lines between
+/// the panel's reports, so the pointer glides like a mouse's. A mouse reports 125 to 1000 times a second;
+/// the panel sends ball movement in bursts about every 40 ms (25 a second over USB, X and Y often in separate
+/// reports 5 to 8 ms apart; about 20 a second over Bluetooth). Moving the pointer at each report jumps.
+struct PointerTrack {
+    /// Usual time between bursts (USB).
+    static let gap = 0.04
+    /// Reports closer than this to the previous one on the same axis belong to its burst.
+    static let burst = 0.015
+    private var points: [(t: Double, p: Double)] = []  // report time, all movement up to it
+    private(set) var total = 0.0
+    private var sent = 0.0
+
+    /// A report: d points at time t (seconds, rising).
+    mutating func add(_ d: Double, at t: Double) {
+        if let last = points.last, t - last.t < Self.burst, points.count >= 2 {
+            total += d
+            points[points.count - 1].p = total  // same burst: one point
+            return
+        }
+        // Starting after a rest: glide over one burst gap instead of jumping.
+        if points.last.map({ t - $0.t > Self.gap * 2.5 }) ?? true { points.append((t - Self.gap, total)) }
+        total += d
+        points.append((t, total))
+    }
+
+    /// The movement due by time t that wasn't taken yet.
+    mutating func take(at t: Double) -> Double {
+        while points.count >= 2 && points[1].t <= t { points.removeFirst() }
+        var p = total
+        if points.count >= 2 {
+            let a = points[0], b = points[1]
+            p = t <= a.t ? a.p : a.p + (b.p - a.p) * (t - a.t) / (b.t - a.t)
+        }
+        let d = p - sent
+        sent = p
+        return d
+    }
+
+    /// Nothing left to send.
+    var idle: Bool { points.count <= 1 && sent == total }
+    mutating func reset() { self = PointerTrack() }
 }
 
 /// Custom build: the modifier keys a held-modifier button can hold (same bits as NSEvent and CGEvent).
@@ -562,6 +608,10 @@ struct Mapper {
     /// Points per ball count at pointer speed 1, pixels per ring count at scroll speed 1 (~300 counts a turn).
     /// First guesses: tuned by feel with the sliders.
     static let pointerPoints = 1.5, scrollPixels = 4.0, pointerAccelerationDefault = 0.5
+    /// Smoothing of the Mouse ball, ms (see PointerTrack). The panel's bursts come about every 40 ms over USB.
+    static let pointerSmoothDefault = 45.0
+    /// Smoothing of the latest pointer move, seconds; App hands it to MouseSender with the moves.
+    private(set) var pointerSmooth = Mapper.pointerSmoothDefault / 1000
     /// The wheel a new "Mouse pointer" button takes: the right ball (Gain).
     static let pointerWheelDefault = 2
 
@@ -622,6 +672,7 @@ struct Mapper {
         switch c {
         case .ballX, .ballY:
             let d = u * Self.pointerPoints * (p.sensitivity ?? 1) * Self.boost(u, p.acceleration) * fine
+            pointerSmooth = max(0, p.smooth ?? Self.pointerSmoothDefault) / 1000
             if case .ballX = c { mouseActions.append(.move(dx: d, dy: 0)) } else { mouseActions.append(.move(dx: 0, dy: -d)) }
         case .ring:
             let speed = p.scroll ?? 1

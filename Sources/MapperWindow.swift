@@ -1135,6 +1135,17 @@ struct BallEditor: View {
         }
         .resetOnDoubleClick { setMouse { $0.acceleration = Mapper.pointerAccelerationDefault } }
         .help("Slow ball moves stay precise, fast ones cross the screen.")
+        let smooth = m.smooth ?? Mapper.pointerSmoothDefault
+        HStack {
+            Text("Smoothing").foregroundStyle(Theme.text2)
+            Slider(value: Binding(get: { smooth }, set: { v in
+                let ms = v < 1 ? 0 : v.rounded()
+                setMouse { $0.smooth = ms == Mapper.pointerSmoothDefault ? nil : ms }
+            }), in: 0...100)
+            Text(smooth < 1 ? "Off" : String(format: "%.0f ms", smooth)).monospacedDigit().frame(width: 50, alignment: .trailing)
+        }
+        .resetOnDoubleClick { setMouse { $0.smooth = nil } }
+        .help("The panel reports the ball about 25 times a second, a mouse 125 to 1000. Smoothing draws the pointer's path between the panel's reports, so it glides, and trails the ball by this much. Off: the pointer jumps at each report. Over Bluetooth (about 20 reports a second) try 60 to 70 ms.")
         let scroll = m.scroll ?? 0
         HStack {
             Text("Ring scroll").foregroundStyle(Theme.text2)

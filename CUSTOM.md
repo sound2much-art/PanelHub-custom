@@ -53,6 +53,12 @@ acceleration 2, upstream's tuned values).
 - `tests/main.swift`: tests for the new kinds.
 - `.github/workflows/build.yml`: tests and compile check on a GitHub-hosted Mac (no signing, no release).
 
+- Mouse ball glide (custom.4): the panel sends ball movement in bursts about every 40 ms (25 a second over USB,
+  about 20 over Bluetooth; measured in Bipedal/BMD-MicroColorPanel-Tools PANEL_PROTOCOL.md §5), where a mouse
+  reports 125 to 1000 times a second. `PointerTrack` (Core.swift) replays each axis `smooth` ms late (default 45,
+  slider "Smoothing", 0 = off) as straight lines between bursts, and MouseSender sends one X+Y event 240 times a
+  second while gliding. The pointer moves by fractions of a point (a Retina pixel is half a point).
+
 ## Build and install on the Mac
 
 Needs Xcode Command Line Tools and, once, the self-signed certificate "Panel Hub Local Signing"

@@ -431,6 +431,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func sendKeys(_ m: inout Mapper, app: String?) {
         // Custom build: modifier keys first, so clicks and keys in this batch carry them.
         MouseSender.setModifiers(m.modifierFlags, for: m.element ? "element" : "micro")
+        if !m.mouseActions.isEmpty { MouseSender.smoothing = m.pointerSmooth }
         m.mouseActions.forEach(MouseSender.post)
         m.mouseActions = []
         m.keyPresses.forEach(KeySender.post)

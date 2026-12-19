@@ -12,12 +12,20 @@ enum MouseSender {
     /// Modifier bits held on the Mac now.
     private(set) static var held: UInt = 0
     private static var lastClick: (button: Int, time: TimeInterval, at: CGPoint, count: Int)?
-    /// Fractions of a point not moved yet (slow ball moves).
+    /// Fractions of a point not yet in the events' whole-point delta fields.
     private static var remainder = CGPoint.zero
+    /// Where we last put the pointer, fractions included (the Mac may keep it to the pixel).
+    private static var aim: CGPoint?
+    /// Seconds the pointer trails the ball (0 = move at each report). App sets it from the Mouse ball.
+    static var smoothing = Mapper.pointerSmoothDefault / 1000
+    private static var track = (x: PointerTrack(), y: PointerTrack())
+    private static var ticker: DispatchSourceTimer?
+    /// Pointer events a second while gliding (a good mouse sends 1000).
+    private static let rate = 240.0
 
     static func post(_ a: MouseAction) {
         switch a {
-        case .move(let dx, let dy): move(dx, dy)
+        case .move(let dx, let dy): glide(dx, dy)
         case .scroll(let px): scroll(px)
         case .button(let b, let isDown): button(b, down: isDown)
         }
@@ -37,6 +45,7 @@ enum MouseSender {
         owners = [:]
         apply()
         remainder = .zero
+        stopGliding()
     }
 
     private static var location: CGPoint { CGEvent(source: nil)?.location ?? .zero }
@@ -93,21 +102,53 @@ enum MouseSender {
 
     // MARK: Pointer
 
+    /// A ball move: straight away with no smoothing, else spread over time (PointerTrack) and sent `rate` times
+    /// a second, X and Y in one event.
+    private static func glide(_ dx: Double, _ dy: Double) {
+        guard smoothing > 0 else { move(dx, dy); return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if dx != 0 { track.x.add(dx, at: now) }
+        if dy != 0 { track.y.add(dy, at: now) }
+        guard ticker == nil else { return }
+        let t = DispatchSource.makeTimerSource(queue: .main)
+        t.schedule(deadline: .now(), repeating: 1 / rate, leeway: .microseconds(500))
+        t.setEventHandler { tick() }
+        t.resume()
+        ticker = t
+    }
+
+    private static func tick() {
+        let at = ProcessInfo.processInfo.systemUptime - smoothing
+        let dx = track.x.take(at: at), dy = track.y.take(at: at)
+        if dx != 0 || dy != 0 { move(dx, dy) }
+        if track.x.idle && track.y.idle { stopGliding() }
+    }
+
+    private static func stopGliding() {
+        ticker?.cancel()
+        ticker = nil
+        track = (PointerTrack(), PointerTrack())
+    }
+
+    /// Moves the pointer by a fraction of a point too: on a Retina screen half a point is a pixel.
     private static func move(_ dx: Double, _ dy: Double) {
-        let from = location
-        let want = CGPoint(x: dx + remainder.x, y: dy + remainder.y)
+        let here = location
+        // Our own position, with its fractions, unless something else moved the pointer (the Mac's mouse).
+        let from = aim.map { abs($0.x - here.x) < 1 && abs($0.y - here.y) < 1 ? $0 : here } ?? here
+        let to = clamp(CGPoint(x: from.x + dx, y: from.y + dy), from: from)
+        guard to != from else { return }
+        aim = to
+        let want = CGPoint(x: to.x - from.x + remainder.x, y: to.y - from.y + remainder.y)
         let step = CGPoint(x: want.x.rounded(.towardZero), y: want.y.rounded(.towardZero))
         remainder = CGPoint(x: want.x - step.x, y: want.y - step.y)
-        guard step != .zero else { return }
-        let to = clamp(CGPoint(x: from.x + step.x, y: from.y + step.y), from: from)
         let type: CGEventType, cg: CGMouseButton
         if down.contains(0) { type = .leftMouseDragged; cg = .left }
         else if down.contains(1) { type = .rightMouseDragged; cg = .right }
         else if down.contains(2) { type = .otherMouseDragged; cg = .center }
         else { type = .mouseMoved; cg = .left }
         guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: to, mouseButton: cg) else { return }
-        e.setIntegerValueField(.mouseEventDeltaX, value: Int64(to.x - from.x))
-        e.setIntegerValueField(.mouseEventDeltaY, value: Int64(to.y - from.y))
+        e.setIntegerValueField(.mouseEventDeltaX, value: Int64(step.x))
+        e.setIntegerValueField(.mouseEventDeltaY, value: Int64(step.y))
         e.flags = flags
         e.post(tap: .cghidEventTap)
     }
