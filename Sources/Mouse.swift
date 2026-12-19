@@ -36,6 +36,7 @@ enum MouseSender {
         case .move(let dx, let dy): glide(dx, dy)
         case .drag(let x, let y, let dx, let dy): drag(x, y, dx, dy)
         case .clickAt(let x, let y, let count): click(x, y, count: count)
+        case .menu(let path): menu(path)
         case .scroll(let px): scroll(px)
         case .button(let b, let isDown): button(b, down: isDown)
         }
@@ -81,6 +82,7 @@ enum MouseSender {
             guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: on) else { continue }
             e.type = .flagsChanged
             e.flags = flags
+            e.setIntegerValueField(.eventSourceUserData, value: tag)  // Mapping's Shift tap ignores it
             e.post(tap: .cghidEventTap)
         }
         if let tap { CGEvent.tapEnable(tap: tap, enable: held != 0) }
@@ -250,6 +252,7 @@ enum MouseSender {
             guard let p = screenPoint(x, y) else { return }
             let home = location
             send(.mouseMoved, at: p)
+            usleep(10_000)
             send(.leftMouseDown, at: p)
             grab = (spot, p, p, home)
         }
@@ -295,12 +298,22 @@ enum MouseSender {
         guard down.isEmpty, let p = screenPoint(x, y) else { return }
         let home = location
         send(.mouseMoved, at: p)
+        usleep(15_000)  // let the app see the pointer over the button first (it may ignore an instant click)
         for n in 0..<max(1, min(12, count)) {
             if n > 0 { usleep(30_000) }  // separate clicks for the app, not a double-click
             send(.leftMouseDown, at: p)
+            usleep(12_000)
             send(.leftMouseUp, at: p)
         }
+        usleep(10_000)
         send(.mouseMoved, at: home)
+    }
+
+    /// Press a menu bar item of the spot app (Resolve's Color page), then wait for it to show.
+    private static func menu(_ path: [String]) {
+        letGo()
+        guard let app = spotApp, !app.isTerminated else { return }
+        if AppMenus.press(path, in: app) { usleep(250_000) }
     }
 
     // MARK: Buttons and scrolling

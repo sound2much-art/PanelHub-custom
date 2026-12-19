@@ -577,6 +577,29 @@ lateX.add(10, at: 5.06)                               // late burst: glide on fr
 check(near(lateX.take(at: 5.035), 10.0 / 6), "late burst: no jump")
 check(near(lateX.take(at: 5.06), 10 - 10.0 / 6) && lateX.idle, "late burst: all of it by its time")
 
+// Custom build: colour balls for Resolve, paced a count at a time between the panel's bursts
+var pacer = EncoderPacer()
+pacer.add(PacedCount(panel: 0x000C0001, encoder: 0, amount: 5), at: 1.0)
+let paced0 = pacer.take(at: 1.0), paced1 = pacer.take(at: 1.034), paced2 = pacer.take(at: 1.07)
+check(paced0.isEmpty && paced1.map(\.amount) == [2] && paced2.map(\.amount) == [3] && pacer.idle
+      && paced1.first?.panel == 0x000C0001 && paced1.first?.encoder == 0, "5 counts spread over the burst gap: \(paced1) \(paced2)")
+var paceMapper = Mapper(); paceMapper.paceBalls = true
+let paceProfile = Profile(app: "DaVinci Resolve", layouts: ["default": Layout(controls: [
+    "ball 0 x": Assignment(type: .element, panel: "tk", number: 0), "ring 0": Assignment(type: .element, panel: "tk", number: 2),
+])])
+let paceT = Date().addingTimeInterval(500)
+check(paceMapper.handle(.move(.ballX(0), 3), profile: paceProfile, mode: nil, controls: nil, now: paceT).isEmpty
+      && paceMapper.paced == [PacedCount(panel: 0x000C0001, encoder: 0, amount: 3)], "ball counts paced, not sent at once: \(paceMapper.paced)")
+check(!paceMapper.handle(.move(.ring(0), 1), profile: paceProfile, mode: nil, controls: nil, now: paceT.addingTimeInterval(1)).isEmpty, "rings go straight out")
+
+// Custom build: a ring nudged while rolling the ball doesn't freeze the ball; a real ring turn still does
+var nudgeMapper = Mapper()
+let nudgeT = Date().addingTimeInterval(600)
+_ = nudgeMapper.handle(.move(.ring(0), 1), profile: paceProfile, mode: nil, controls: nil, now: nudgeT)
+check(!nudgeMapper.handle(.move(.ballX(0), 3), profile: paceProfile, mode: nil, controls: nil, now: nudgeT.addingTimeInterval(0.01)).isEmpty, "ring nudge: ball still moves")
+_ = nudgeMapper.handle(.move(.ring(0), 10), profile: paceProfile, mode: nil, controls: nil, now: nudgeT.addingTimeInterval(0.5))
+check(nudgeMapper.handle(.move(.ballX(0), 1), profile: paceProfile, mode: nil, controls: nil, now: nudgeT.addingTimeInterval(0.52)).isEmpty, "ring turn: ball nudge ignored")
+
 // Custom build: the ball's rhythm sets how late the pointer replays it
 var usb = ReportCadence()
 for n in 0..<40 { usb.report(at: Double(n) * 0.04); usb.report(at: Double(n) * 0.04 + 0.006) }  // X then Y, 6 ms apart
@@ -658,6 +681,31 @@ layersPress(25)
 check(layers.shift2Held == 1 && layers.shiftHeld == 0 && layers.assignment(.button(20), layout: layersLayout)?.mouse == 2, "Shift 2 pressed last: Shift off")
 layersPress(25)
 check(layers.shift2Held == 0 && layers.shiftHeld == 0 && layers.assignment(.button(20), layout: layersLayout)?.mouse == nil, "Shift 2 again: both off")
+// Custom build: Shift like Caps Lock (nana): USER latches Shift, holding ◤ takes it away while held,
+// holding ◢ gives Shift 2 while held and Shift comes back on release
+var capsHold2 = Assignment(type: .shift); capsHold2.layer = 2
+let capsProfile = Profile(app: "DaVinci Resolve", layouts: ["default": Layout(controls: [
+    "button 22": Assignment(type: .shift, toggle: true), "button 24": Assignment(type: .shift), "button 25": capsHold2,
+])])
+var caps = Mapper()
+func capsButton(_ b: Int, _ down: Bool) { _ = caps.handle(.button(b, pressed: down), profile: capsProfile, mode: nil, controls: nil) }
+capsButton(22, true); capsButton(22, false)
+check(caps.shiftLayer == 1, "USER latches Shift")
+capsButton(24, true)
+check(caps.shiftLayer == 0 && caps.leds(profile: capsProfile, mode: nil) & bit(22) != 0, "holding ◤ on latched Shift: off while held, USER still lit")
+capsButton(24, false)
+check(caps.shiftLayer == 1, "◤ released: Shift back")
+capsButton(25, true)
+check(caps.shiftLayer == 2 && caps.shift2Held == 1 && caps.shiftHeld == 0, "holding ◢: Shift 2 while held")
+capsButton(25, false)
+check(caps.shiftLayer == 1, "◢ released: Shift back")
+capsButton(22, true); capsButton(22, false)
+capsButton(24, true)
+check(caps.shiftLayer == 1, "nothing latched: ◤ is a plain held Shift")
+capsButton(24, false)
+caps.shift2Held = 1
+check(caps.shiftLayer == 2 && caps.shiftLatch == 2, "Mapping's toolbar latches Shift 2")
+
 // Custom build: lights chosen per button
 layersProfile.lights = ["button 25": "shift1", "button 30": "toggle", "button 31": "off"]
 layersPress(22)

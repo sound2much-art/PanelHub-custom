@@ -113,6 +113,18 @@ acceleration 2, upstream's tuned values).
   and 0.1 s). 2. Acceleration was per axis and per report: diagonals and report-to-report speed jumped. Now
   it's from X and Y together and averaged over reports (Mapper.pointerGain).
 
+- custom.14 (nana): Shift like Caps Lock (Mapper.shiftLatch / shiftHolds): a toggle Shift latches its layer,
+  a held Shift gives its layer while held or, on the latched layer, takes it away while held; the last held
+  wins. Toggle LEDs show the latch. A panel button holding the Shift modifier no longer toggles Mapping's Shift
+  layer (its flagsChanged events are tagged and ignored), which threw the panel out of Shift 1/2.
+  HDR: new spot "palette" (the HDR palette button); after 10 s without an HDR action, the next one presses
+  Workspace > Switch to Page > Color, clicks the palette button, then banks. Clicks pause 10 to 15 ms around
+  mouse down/up (an instant click may be ignored).
+  Choppy balls: the ring guard froze a ball 0.25 s after any ring count, and a hand on the ring while rolling
+  nudges it. Now only a ring turn (3+ counts, more than the ball moved, fading over 0.1 s) guards, for 0.15 s.
+  Colour balls to Resolve (Element encoders from the Micro's balls) are paced by App's EncoderPacer: replayed
+  ReportCadence.delay late, a count at a time at up to 240 Hz.
+
 ## Build and install on the Mac
 
 Needs Xcode Command Line Tools and, once, the self-signed certificate "Panel Hub Local Signing"

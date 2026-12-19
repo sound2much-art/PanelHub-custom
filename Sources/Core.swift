@@ -403,8 +403,9 @@ enum MouseAction: Equatable {
     case button(Int, down: Bool)        // 0 left, 1 right, 2 middle
     case drag(x: Double, y: Double, dx: Double, dy: Double)  // drag from a spot in the app's window, points
     case clickAt(x: Double, y: Double, count: Int)  // click a spot in the app's window (count times), pointer goes back
+    case menu([String])                 // press an item of the spot app's menu bar, then give it a moment
 
-    var isSpot: Bool { switch self { case .drag, .clickAt: return true; default: return false } }
+    var isSpot: Bool { switch self { case .drag, .clickAt, .menu: return true; default: return false } }
 }
 
 /// Custom build: one axis of the Mouse ball, replayed a little late and drawn as straight lines between
@@ -479,6 +480,45 @@ struct ReportCadence {
 
     /// How late to replay the ball: the usual gap plus room for a late burst.
     var delay: Double { min(0.15, mean + 2.5 * dev + 0.004) }
+}
+
+/// Custom build: ball counts for an Element encoder (Resolve's colour wheels), to be paced.
+struct PacedCount: Equatable {
+    var panel: UInt32, encoder: UInt32, amount: Double
+}
+
+/// Custom build: Micro ball counts for Resolve, spread over the time between the panel's bursts like the Mouse
+/// ball's pointer, so a colour wheel moves a count at a time instead of jumping about 25 times a second (nana:
+/// "the color balls are not moving smooth"). Replayed ReportCadence.delay late; Resolve takes whole counts only.
+struct EncoderPacer {
+    private struct Lane { var track = PointerTrack(); var rest = 0.0 }
+    private var lanes: [UInt64: Lane] = [:]
+    private(set) var cadence = ReportCadence()
+    private var played = -Double.infinity
+
+    mutating func add(_ c: PacedCount, at t: Double) {
+        cadence.report(at: t)
+        let k = UInt64(c.panel) << 32 | UInt64(c.encoder)
+        lanes[k, default: Lane()].track.add(c.amount, at: t, span: cadence.mean)
+    }
+
+    /// Whole counts due by `now`, per encoder; fractions wait for the next.
+    mutating func take(at now: Double) -> [PacedCount] {
+        let at = max(played, now - cadence.delay)
+        played = at
+        var out: [PacedCount] = []
+        for k in lanes.keys.sorted() {
+            guard var lane = lanes[k] else { continue }
+            lane.rest += lane.track.take(at: at)
+            let whole = lane.rest.rounded(.towardZero)
+            lane.rest -= whole
+            lanes[k] = lane
+            if whole != 0 { out.append(PacedCount(panel: UInt32(k >> 32), encoder: UInt32(k & 0xFFFF_FFFF), amount: whole)) }
+        }
+        return out
+    }
+
+    var idle: Bool { lanes.values.allSatisfy { $0.track.idle } }
 }
 
 /// Custom build: the modifier keys a held-modifier button can hold (same bits as NSEvent and CGEvent).
@@ -661,8 +701,32 @@ struct Profile: Codable, Equatable {
 
 /// Turns panel events into Hub messages for one app, given its profile, mode and controls file.
 struct Mapper {
-    var shiftHeld = 0     // count of held shift buttons
-    var shift2Held = 0    // custom build: count of held Shift 2 buttons
+    /// Custom build: Shift works like Caps Lock (nana). A toggle Shift button latches its layer (1 Shift, 2 Shift 2;
+    /// pressing it again, or the other layer's toggle, lets go: the last one pressed wins). A held Shift button gives
+    /// its layer while held, or, when its layer is the latched one, takes the layer away while held (Shift on Caps
+    /// Lock). The last held one wins.
+    var shiftLatch = 0
+    private var shiftHolds: [(button: Int, layer: Int)] = []
+    /// The Shift layer in use now: 0 none, 1 Shift, 2 Shift 2.
+    var shiftLayer: Int {
+        if let h = shiftHolds.last?.layer { return h == shiftLatch ? 0 : h }
+        return shiftLatch
+    }
+    /// 1 while Shift (layer 1) is in use. Setting it (Mapping's toolbar, Stream Deck) latches or unlatches it.
+    var shiftHeld: Int {
+        get { shiftLayer == 1 ? 1 : 0 }
+        set { setShiftLayer(1, on: newValue > 0) }
+    }
+    /// Custom build: 1 while Shift 2 is in use; setting it works like shiftHeld.
+    var shift2Held: Int {
+        get { shiftLayer == 2 ? 1 : 0 }
+        set { setShiftLayer(2, on: newValue > 0) }
+    }
+    private mutating func setShiftLayer(_ layer: Int, on: Bool) {
+        guard (shiftLayer == layer) != on else { return }
+        shiftHolds = []
+        shiftLatch = on ? layer : 0
+    }
     /// Custom build: the HDR zone in the first of the three wheels Resolve shows (0 Black ... 3 Light), as far as
     /// we know: our bank clicks move it; nil until a knob or button has put it somewhere known.
     var hdrOffset: Int?
@@ -908,6 +972,21 @@ struct Mapper {
         let s = profile.hdrSpots?["zone\(z)"] ?? profile.hdrSpots?["exp\(z % 3 + 1)"]
         return s?.count == 2 ? s : nil
     }
+    /// After this long without an HDR action, the next one first brings up Resolve's Color page and HDR palette.
+    static let hdrPrepGap = 10.0
+    private var hdrLastAction = Date.distantPast
+    /// Resolve's menu item for its Color page.
+    static let colorPageMenu = ["Workspace", "Switch to Page", "Color"]
+    /// Custom build (nana: "it should go to the HDR tab, then to the wheel"): Color page, then the HDR palette's
+    /// button, when the palette's button was picked and no HDR action came for a while.
+    mutating func showHDRPalette(profile: Profile) {
+        defer { hdrLastAction = eventTime }
+        guard eventTime.timeIntervalSince(hdrLastAction) > Self.hdrPrepGap,
+              let s = profile.hdrSpots?["palette"], s.count == 2 else { return }
+        mouseActions.append(.menu(Self.colorPageMenu))
+        mouseActions.append(.clickAt(x: s[0], y: s[1], count: 1))
+        hdrOffset = nil  // the palette may have just opened: where its zones are isn't known
+    }
     /// A pause this long ends an HDR knob turn: the next turn banks to its zone's end again.
     static let hdrGesture = 3.0
     private var hdrLastMove = Date.distantPast
@@ -956,7 +1035,7 @@ struct Mapper {
                 || (a?.type == .pointer && pointer[a?.ball ?? Self.pointerWheelDefault] != nil)
                 || (a?.type == .modifier && heldModifiers[button] != nil)
             let bankOn = a.map { ($0.toggle == true || $0.hold == true) && bankIsOn($0, button: button) } ?? false  // custom build
-            let shiftOn = a.map { $0.type == .shift && ($0.layer == 2 ? shift2Held : shiftHeld) > 0 } ?? false
+            let shiftOn = a.map { $0.type == .shift && ($0.toggle == true ? shiftLatch : shiftLayer) == ($0.layer == 2 ? 2 : 1) } ?? false
             if let mode = profile.lights?[Control.button(button).key] {  // custom build: the light chosen in Mapping
                 if light(mode, button: button) { mask |= 1 << UInt64(bit) }
                 continue
@@ -984,8 +1063,24 @@ struct Mapper {
         return pow(max(1, abs(counts)), a)
     }
     /// Turning a ring nudges its ball's sensor: ignore that ball for this long after the ring moves.
-    static let ringGuard: TimeInterval = 0.25
+    /// Custom build: only after a real turn (ringTurn counts, more than the ball moved): a hand on the ring while
+    /// rolling the ball nudges the ring a count or two, and each nudge used to freeze the ball for 0.25 s (choppy).
+    static let ringGuard: TimeInterval = 0.15
+    static let ringTurn = 3.0
     private var lastRingMove: [Int: Date] = [:]
+    /// Recent ring and ball counts per wheel, fading over about 0.1 s.
+    private var wheelActivity: [Int: (ring: Double, ball: Double, at: Date)] = [:]
+    private mutating func activity(_ w: Int, ring: Double, ball: Double) -> (ring: Double, ball: Double) {
+        let last = wheelActivity[w] ?? (0, 0, eventTime)
+        let k = exp(-max(0, eventTime.timeIntervalSince(last.at)) / 0.1)
+        let now = (ring: last.ring * k + ring, ball: last.ball * k + ball, at: eventTime)
+        wheelActivity[w] = now
+        return (now.ring, now.ball)
+    }
+    /// Custom build: Micro ball counts for Resolve's colour wheels (Element encoders) go to App's EncoderPacer
+    /// instead of straight out, so a wheel moves a count at a time between the panel's bursts. App turns it on.
+    var paceBalls = false
+    var paced: [PacedCount] = []
     /// Element encoders: fractions not sent yet, per panel/encoder. Real panels only send whole counts,
     /// and Resolve ignores fractions.
     private var elementRemainder: [String: Double] = [:]
@@ -1065,9 +1160,11 @@ struct Mapper {
                     if a.toggle == true { if pressed { n = n > 0 ? 0 : 1 } }
                     else { n = max(0, n + (pressed ? 1 : -1)) }
                 }
-                if a.type == .shift {  // custom build: Shift and Shift 2 never both on; the last one pressed wins
-                    if a.layer == 2 { change(&shift2Held); if pressed, shift2Held > 0 { shiftHeld = 0 } }
-                    else { change(&shiftHeld); if pressed, shiftHeld > 0 { shift2Held = 0 } }
+                if a.type == .shift {  // custom build: like Caps Lock, Shift and Shift 2 never both on (see shiftLatch)
+                    let layer = a.layer == 2 ? 2 : 1
+                    if a.toggle == true { if pressed { shiftLatch = shiftLatch == layer ? 0 : layer } }
+                    else if pressed { shiftHolds.removeAll { $0.button == i }; shiftHolds.append((i, layer)) }
+                    else { shiftHolds.removeAll { $0.button == i } }
                 } else { change(&fineHeld) }
                 return []
             }
@@ -1086,9 +1183,12 @@ struct Mapper {
             return run(a, event: event, profile: profile, controls: controls, lookup: assignment)
         case .move(let c, let amount):
             switch c {
-            case .ring(let b): lastRingMove[b] = now
+            case .ring(let b):
+                let act = activity(b, ring: Double(abs(amount)), ball: 0)
+                if act.ring >= Self.ringTurn, act.ring > act.ball { lastRingMove[b] = now }
             case .ballX(let b), .ballY(let b):  // the Element's rings don't nudge its balls
-                if !element, let t = lastRingMove[b], now.timeIntervalSince(t) < Self.ringGuard { return [] }
+                let act = activity(b, ring: 0, ball: Double(abs(amount)))
+                if !element, let t = lastRingMove[b], now.timeIntervalSince(t) < Self.ringGuard, act.ring > act.ball { return [] }
             default: break
             }
             // Custom build: a wheel that is the mouse pointer sends nothing to the app.
@@ -1125,7 +1225,10 @@ struct Mapper {
                 return []
             }
             if a.type == .hdrZones {  // custom build: Resolve's HDR bank left / right arrow, one click
-                if pressed { bankHDR((a.step ?? -1) < 0 ? -1 : 1, count: 1, profile: profile) }
+                if pressed {
+                    showHDRPalette(profile: profile)
+                    bankHDR((a.step ?? -1) < 0 ? -1 : 1, count: 1, profile: profile)
+                }
                 return []
             }
             if a.type == .speed {
@@ -1194,6 +1297,7 @@ struct Mapper {
                 let z = min(6, max(0, a.zone ?? 0))
                 let spot = z == 6 ? profile.hdrSpots?["global"] : Self.hdrSpot(z, profile: profile)
                 guard let s = spot, s.count == 2 else { return [] }
+                showHDRPalette(profile: profile)
                 if z < 6 {  // a new turn: make sure its zone is where it was picked
                     if eventTime.timeIntervalSince(hdrLastMove) > Self.hdrGesture { hdrOffset = nil }
                     hdrLastMove = eventTime
@@ -1239,9 +1343,15 @@ struct Mapper {
                 case .knob: speed = (profile.knobSpeed ?? 1) / Self.elementKnobCounts
                 case .button: return []
                 }
+                let amount = u * speed * (a.sensitivity ?? 1) * Self.boost(u, a.acceleration) * sign * fine
+                var ball = false
+                if case .ballX = c { ball = true } else if case .ballY = c { ball = true }
+                if ball, paceBalls, !element {  // custom build: paced (see paceBalls)
+                    paced.append(PacedCount(panel: p, encoder: UInt32(n), amount: amount))
+                    return pageSwitch(for: a)
+                }
                 let key = "\(p)/\(n)"
-                let total = (elementRemainder[key] ?? 0)
-                    + u * speed * (a.sensitivity ?? 1) * Self.boost(u, a.acceleration) * sign * fine
+                let total = (elementRemainder[key] ?? 0) + amount
                 let whole = total.rounded(.towardZero)
                 elementRemainder[key] = total - whole
                 return whole == 0 ? [] : pageSwitch(for: a) + [Hub.frame(Hub.encoderChange, [.u32(p), .u32(UInt32(n)), .f32(Float(whole))])]

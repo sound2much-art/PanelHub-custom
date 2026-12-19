@@ -214,10 +214,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             sendKeys()
             mapper = Mapper()
             lastTarget = t?.profile.app
+            stopPacing()
         }
         guard let t else { panel.leds = 0; touchMapper(e, nil, element: false); return }
         mapper.resolvePage = elementMapper.resolvePage
+        mapper.paceBalls = true
         for msg in mapper.handle(e, profile: t.profile, mode: t.link?.mode, controls: t.link?.controls) { t.link?.send(msg) }
+        if !mapper.paced.isEmpty { pace(mapper.paced, link: t.link); mapper.paced = [] }
         elementMapper.resolvePage = mapper.resolvePage
         touchMapper(e, t.profile.app, element: false)
         // Keys land in the front app: no new presses when the preset is a Tangent app in the background
@@ -227,6 +230,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sendKeys()
         panel.leds = mapper.leds(profile: t.profile, mode: t.link?.mode)
         showOverlay(e, t)
+    }
+
+    // MARK: Custom build: colour balls to Resolve, a count at a time (EncoderPacer)
+
+    private var pacer = EncoderPacer()
+    private var pacerTimer: DispatchSourceTimer?
+    private weak var pacerLink: AppLink?
+
+    private func pace(_ counts: [PacedCount], link: AppLink?) {
+        guard let link else { return }
+        if pacerLink !== link { stopPacing(); pacerLink = link }
+        let now = ProcessInfo.processInfo.systemUptime
+        counts.forEach { pacer.add($0, at: now) }
+        guard pacerTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now(), repeating: 1.0 / 240, leeway: .microseconds(500))
+        timer.setEventHandler { [weak self] in self?.paceTick() }
+        timer.resume()
+        pacerTimer = timer
+    }
+
+    private func paceTick() {
+        for c in pacer.take(at: ProcessInfo.processInfo.systemUptime) {
+            pacerLink?.send(Hub.frame(Hub.encoderChange, [.u32(c.panel), .u32(c.encoder), .f32(Float(c.amount))]))
+        }
+        if pacer.idle || pacerLink == nil { pacerTimer?.cancel(); pacerTimer = nil }
+    }
+
+    private func stopPacing() {
+        pacerTimer?.cancel()
+        pacerTimer = nil
+        pacer = EncoderPacer()
+        pacerLink = nil
     }
 
     /// Mouse on Mapping's drawing, as if on the panel (Thomas, 5 Dec 2026).

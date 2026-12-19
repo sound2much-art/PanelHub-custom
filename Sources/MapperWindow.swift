@@ -1675,7 +1675,7 @@ struct AssignmentEditor: View {
             Text((a.zone ?? 0) == 6 ? "Turning it drags the Global Exp value in Resolve's HDR palette."
                  : "Turning it drags the \(Mapper.hdrZoneNames[min(5, a.zone ?? 0)]) wheel's Exp value in Resolve's HDR palette. If that wheel isn't showing, Panel Hub banks to it first.")
                 .font(.caption).foregroundStyle(Theme.text2)
-            HDRSpots(model: model, keys: (a.zone ?? 0) == 6 ? ["global"] : ["left", "right", "zone\(min(5, a.zone ?? 0))"])
+            HDRSpots(model: model, keys: (a.zone ?? 0) == 6 ? ["palette", "global"] : ["palette", "left", "right", "zone\(min(5, a.zone ?? 0))"])
             accessibilityLink
         case .hdrZones:
             Picker("Arrow", selection: Binding(get: { (a.step ?? -1) < 0 ? -1 : 1 }, set: { v in
@@ -1687,7 +1687,7 @@ struct AssignmentEditor: View {
             .pickerStyle(.segmented)
             Text("One press clicks the HDR palette's bank \((a.step ?? -1) < 0 ? "left" : "right") arrow, like clicking it with the mouse.")
                 .font(.caption).foregroundStyle(Theme.text2)
-            HDRSpots(model: model, keys: [(a.step ?? -1) < 0 ? "left" : "right"])
+            HDRSpots(model: model, keys: ["palette", (a.step ?? -1) < 0 ? "left" : "right"])
             accessibilityLink
         case .mouseScroll:
             Text("Scrolls like a mouse wheel wherever the pointer is. Sensitivity sets how far a slow turn goes, Acceleration how much further a fast spin goes (default like a mouse wheel on the Mac).")
@@ -1839,6 +1839,10 @@ struct HDRSpots: View {
               let arrow = model.profile?.hdrSpots?[z < 3 ? "left" : "right"], arrow.count == 2,
               let app = AppMenus.running(model.profile ?? Profile(app: model.app, layouts: [:])) else { return false }
         MouseSender.spotApp = app
+        if let p = model.profile?.hdrSpots?["palette"], p.count == 2 {  // the HDR palette up first, as the knob does
+            MouseSender.post(.menu(Mapper.colorPageMenu))
+            MouseSender.post(.clickAt(x: p[0], y: p[1], count: 1))
+        }
         MouseSender.post(.clickAt(x: arrow[0], y: arrow[1], count: Mapper.hdrArrowClicks))
         return true
     }
@@ -1846,6 +1850,7 @@ struct HDRSpots: View {
     let keys: [String]
     static func title(_ key: String) -> String {
         switch key {
+        case "palette": return "HDR palette button"
         case "left": return "Bank left arrow"
         case "right": return "Bank right arrow"
         case "global": return "Global: Exp number"
@@ -1857,6 +1862,7 @@ struct HDRSpots: View {
     /// What to click in Resolve while picking.
     static func clickHint(_ key: String) -> String {
         switch key {
+        case "palette": return "Click the HDR palette button on Resolve's Color page…"
         case "left": return "Click the bank left arrow in Resolve…"
         case "right": return "Click the bank right arrow in Resolve…"
         case "global": return "Click the Exp number under the Global wheel in Resolve…"
@@ -1894,8 +1900,8 @@ struct HDRSpots: View {
             }
             if let n = model.pickNote { Text(n).font(.caption).foregroundStyle(.orange) }
             Text(keys.contains(where: { $0.hasPrefix("zone") })
-                 ? "Open the HDR palette in Resolve. Pick the two bank arrows once (all HDR knobs share them). Then Pick the Exp number: Resolve moves to the zone that shows this wheel, and you click the Exp number under the wheel. Pick again if Resolve's layout or window size changes."
-                 : "Open the HDR palette in Resolve, then pick it. Pick again if Resolve's layout or window size changes.")
+                 ? "Open the HDR palette in Resolve. Pick its button and the two bank arrows once (all HDR controls share them). Then Pick the Exp number: Resolve moves to the zone that shows this wheel, and you click the Exp number under the wheel. With the palette button picked, an HDR control first goes to the Color page and the HDR palette (after 10 s unused). Pick again if Resolve's layout or window size changes."
+                 : "Open the HDR palette in Resolve, then pick them. With the palette button picked, an HDR control first goes to the Color page and the HDR palette (after 10 s unused). Pick again if Resolve's layout or window size changes.")
                 .font(.caption).foregroundStyle(Theme.text2)
         }
     }
@@ -2118,6 +2124,9 @@ final class MapperWindow: NSObject, NSWindowDelegate {
             // and leaves the Shift lock as it is.
             NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] e in
                 guard let self, e.window === self.window, let m = self.model, !ShortcutField.recording else { return e }
+                // custom build: a panel button holding Shift (or Cmd) isn't the keyboard: it used to toggle the
+                // Shift layer and threw the panel out of Shift / Shift 2 (nana)
+                if MouseSender.held != 0 || e.cgEvent.map(MouseSender.isOurs) == true { self.shiftTap = false; return e }
                 let mods = e.modifierFlags.intersection([.shift, .command, .control, .option])
                 if mods == .shift { self.shiftTap = true }
                 else if mods.isEmpty {
