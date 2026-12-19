@@ -541,6 +541,22 @@ _ = mousePress(22, &ballMouseMapper, ballMouseProfile)
 check(!ballMouseMapper.handle(.move(.ring(2), 5), profile: ballMouseProfile, mode: nil, controls: nil, now: ballMouseTime.addingTimeInterval(3)).isEmpty && ballMouseMapper.mouseActions.isEmpty, "Shift off: ring grades again")
 
 check(abs(ballMouseMapper.pointerSmooth - Mapper.pointerSmoothDefault / 1000) < 1e-9, "Mouse ball: default smoothing")
+// Mouse ball acceleration from X and Y together (like a mouse), smoothed: a diagonal speeds up alike on both axes
+var accelBall = mouseBall; accelBall.acceleration = 0.5
+let accelProfile = Profile(app: "Any", layouts: ["default": Layout(controls: ["ball 1 x": accelBall, "ball 1 y": accelBall])])
+var accelMapper = Mapper()
+var accelT = Date().addingTimeInterval(400)
+var gainX = 0.0, gainY = 0.0
+for _ in 0..<6 {
+    accelMapper.mouseActions = []
+    _ = accelMapper.handle(.move(.ballX(1), 4), profile: accelProfile, mode: nil, controls: nil, now: accelT)
+    _ = accelMapper.handle(.move(.ballY(1), 3), profile: accelProfile, mode: nil, controls: nil, now: accelT.addingTimeInterval(0.006))
+    if case .move(let dx, _)? = accelMapper.mouseActions.first, case .move(_, let dy)? = accelMapper.mouseActions.last {
+        gainX = dx / 4 / Mapper.pointerPoints; gainY = -dy / 3 / Mapper.pointerPoints
+    }
+    accelT = accelT.addingTimeInterval(0.04)
+}
+check(abs(gainX - gainY) < 0.05 * gainX && abs(gainX - 5.0.squareRoot()) < 0.05, "Mouse ball: X and Y speed up alike: \(gainX) \(gainY)")
 
 // Custom build: the Mouse ball's glide between the panel's bursts
 func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 1e-9 }

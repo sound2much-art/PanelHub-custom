@@ -790,7 +790,7 @@ struct Mapper {
         let fine = (fineHeld > 0 ? profile.fineSpeed ?? Self.fineFactor : 1) * (wheelSpeed[w] ?? 1) * (wheelSpeed[-1] ?? 1)
         switch c {
         case .ballX, .ballY:
-            let d = u * Self.pointerPoints * (p.sensitivity ?? 1) * Self.boost(u, p.acceleration) * fine
+            let d = u * Self.pointerPoints * (p.sensitivity ?? 1) * pointerGain(w, c, u, p.acceleration) * fine
             pointerSmooth = max(0, p.smooth ?? Self.pointerSmoothDefault) / 1000
             if case .ballX = c { mouseActions.append(.move(dx: d, dy: 0)) } else { mouseActions.append(.move(dx: 0, dy: -d)) }
         case .ring:
@@ -802,6 +802,30 @@ struct Mapper {
             if whole != 0 { mouseActions.append(.scroll(Int(whole))) }
         case .knob, .button: break
         }
+    }
+
+    /// Custom build: a Mouse ball's latest X and Y report sizes, and the acceleration it used last.
+    private struct BallRecent {
+        var x = 0.0, y = 0.0, xAt = Date.distantPast, yAt = Date.distantPast, gain = 1.0, at = Date.distantPast
+    }
+    private var ballRecent: [Int: BallRecent] = [:]
+
+    /// Mouse ball acceleration from the ball's speed in any direction (X and Y together, like a mouse), smoothed
+    /// over reports. Per axis and per report, a diagonal sped up differently on X and Y and the speed jumped
+    /// from one report to the next (choppy).
+    private mutating func pointerGain(_ w: Int, _ c: Control, _ u: Double, _ acceleration: Double?) -> Double {
+        guard let a = acceleration, a > 0 else { return 1 }
+        var r = ballRecent[w] ?? BallRecent()
+        let now = eventTime
+        if case .ballX = c { r.x = abs(u); r.xAt = now } else { r.y = abs(u); r.yAt = now }
+        let x = now.timeIntervalSince(r.xAt) < 0.06 ? r.x : 0  // the other axis of this burst or the last one
+        let y = now.timeIntervalSince(r.yAt) < 0.06 ? r.y : 0
+        let raw = Self.boost((x * x + y * y).squareRoot(), a)
+        let g = now.timeIntervalSince(r.at) < 0.1 ? (r.gain + raw) / 2 : raw
+        r.gain = g
+        r.at = now
+        ballRecent[w] = r
+        return g
     }
 
     /// The bank group of a control: knobs (with their pushes), buttons, or balls and rings.

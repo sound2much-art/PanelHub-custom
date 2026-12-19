@@ -107,6 +107,12 @@ acceleration 2, upstream's tuned values).
   steady, above x (speed / 0.4) ^ a, at most 20x. Default a = 1 (nil); 0 = off. A guess at how the Mac
   accelerates a mouse wheel, to tune by feel.
 
+- custom.13 (nana: ball "still choppy"): two more causes. 1. Each 240 Hz step started from the pointer's
+  position read back from the Mac, which can still be the previous step (posted moves land a moment later),
+  so the pointer stepped back and forth. Now it continues from its own position while moving (within 40 points
+  and 0.1 s). 2. Acceleration was per axis and per report: diagonals and report-to-report speed jumped. Now
+  it's from X and Y together and averaged over reports (Mapper.pointerGain).
+
 ## Build and install on the Mac
 
 Needs Xcode Command Line Tools and, once, the self-signed certificate "Panel Hub Local Signing"

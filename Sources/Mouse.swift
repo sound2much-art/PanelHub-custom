@@ -18,8 +18,9 @@ enum MouseSender {
     private static var lastClick: (button: Int, time: TimeInterval, at: CGPoint, count: Int)?
     /// Fractions of a point not yet in the events' whole-point delta fields.
     private static var remainder = CGPoint.zero
-    /// Where we last put the pointer, fractions included (the Mac may keep it to the pixel).
+    /// Where we last put the pointer, fractions included (the Mac may keep it to the pixel), and when.
     private static var aim: CGPoint?
+    private static var aimAt: TimeInterval = 0
     /// Seconds the pointer trails the ball (0 = move at each report). App sets it from the Mouse ball.
     static var smoothing = Mapper.pointerSmoothDefault / 1000
     private static var track = (x: PointerTrack(), y: PointerTrack())
@@ -147,11 +148,16 @@ enum MouseSender {
     /// Moves the pointer by a fraction of a point too: on a Retina screen half a point is a pixel.
     private static func move(_ dx: Double, _ dy: Double) {
         let here = location
-        // Our own position, with its fractions, unless something else moved the pointer (the Mac's mouse).
-        let from = aim.map { abs($0.x - here.x) < 1 && abs($0.y - here.y) < 1 ? $0 : here } ?? here
+        let now = ProcessInfo.processInfo.systemUptime
+        // Our own position, with its fractions, while we keep moving it. The Mac applies a posted move a moment
+        // later, so reading the pointer back one tick on can still give the one before; starting from that sent
+        // it a step back each time (choppy). After a pause, or far off (the Mac's own mouse moved it): where it is.
+        let ours = aim.map { now - aimAt < 0.1 && abs($0.x - here.x) < 40 && abs($0.y - here.y) < 40 } ?? false
+        let from = ours ? aim ?? here : here
         let to = clamp(CGPoint(x: from.x + dx, y: from.y + dy), from: from)
         guard to != from else { return }
         aim = to
+        aimAt = now
         let want = CGPoint(x: to.x - from.x + remainder.x, y: to.y - from.y + remainder.y)
         let step = CGPoint(x: want.x.rounded(.towardZero), y: want.y.rounded(.towardZero))
         remainder = CGPoint(x: want.x - step.x, y: want.y - step.y)
