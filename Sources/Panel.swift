@@ -69,6 +69,7 @@ final class Panel {
             var bytes = Array(UnsafeBufferPointer(start: report, count: length))
             if bytes.first != UInt8(reportID) { bytes.insert(UInt8(reportID), at: 0) }  // macOS may strip the ID
             if bytes.first == 8 { me.setBattery(bytes) }
+            BallRecorder.hid(bytes)  // custom build
             for e in PanelReport.decode(bytes, buttons: &me.buttons) { me.onEvent?(e) }
         }, Unmanaged.passUnretained(self).toOpaque())
         switchOn()
@@ -97,6 +98,8 @@ final class Panel {
     }
 
     private var usb = false
+    /// Custom build: connected over USB (else Bluetooth), as of the last battery read.
+    var isUSB: Bool { usb }
     private func readBattery() {
         guard let dev = device else { return }
         var power = [UInt8](repeating: 0, count: 8), size = CFIndex(power.count)  // feature 7: [7, connection, ...], 0 = Bluetooth

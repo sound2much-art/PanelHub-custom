@@ -122,6 +122,8 @@ enum MouseSender {
         guard smoothing > 0 else { move(dx, dy); return }
         let now = ProcessInfo.processInfo.systemUptime
         cadence.report(at: now)
+        BallRecorder.log("add", String(format: "%.3f %.3f delay=%.4f mean=%.4f dev=%.4f smoothing=%.3f",
+                                       dx, dy, max(smoothing, cadence.delay), cadence.mean, cadence.dev, smoothing))
         if dx != 0 { track.x.add(dx, at: now, span: cadence.mean) }
         if dy != 0 { track.y.add(dy, at: now, span: cadence.mean) }
         guard ticker == nil else { return }
@@ -134,9 +136,11 @@ enum MouseSender {
 
     private static func tick() {
         // Smoothing is the least delay; the panel's own rhythm (measured) can need more.
-        let at = max(played, ProcessInfo.processInfo.systemUptime - max(smoothing, cadence.delay))
+        let now = ProcessInfo.processInfo.systemUptime
+        let at = max(played, now - max(smoothing, cadence.delay))
         played = at
         let dx = track.x.take(at: at), dy = track.y.take(at: at)
+        BallRecorder.log("tick", String(format: "%.4f %.3f %.3f", now - at, dx, dy))
         if dx != 0 || dy != 0 { move(dx, dy) }
         if track.x.idle && track.y.idle { stopGliding() }
     }
@@ -158,6 +162,7 @@ enum MouseSender {
         let ours = aim.map { now - aimAt < 0.1 && abs($0.x - here.x) < 40 && abs($0.y - here.y) < 40 } ?? false
         let from = ours ? aim ?? here : here
         let to = clamp(CGPoint(x: from.x + dx, y: from.y + dy), from: from)
+        BallRecorder.log("move", "\(BallRecorder.point(here)) \(BallRecorder.point(aim)) \(BallRecorder.point(to)) ours=\(ours)")
         guard to != from else { return }
         aim = to
         aimAt = now

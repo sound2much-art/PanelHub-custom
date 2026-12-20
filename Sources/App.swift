@@ -216,6 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// `to`: the drawing in Mapping used as a panel drives the app Mapping shows, not the app in front.
     private func route(_ e: PanelEvent, to forced: (profile: Profile, link: AppLink?)? = nil) {
+        if BallRecorder.active, case .move(let c, let amount) = e { BallRecorder.log("ev", "\(c.key) \(amount)") }  // custom build
         let t = forced ?? (paused ? nil : target())
         if t?.profile.app != lastTarget {  // another app's preset: let go of its keys, start clean
             mapper.releaseKeys()
@@ -261,6 +262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func paceTick() {
         for c in pacer.take(at: ProcessInfo.processInfo.systemUptime) {
+            BallRecorder.log("out", "\(c.panel) \(c.encoder) \(c.amount)")
             pacerLink?.send(Hub.frame(Hub.encoderChange, [.u32(c.panel), .u32(c.encoder), .f32(Float(c.amount))]))
         }
         if pacer.idle || pacerLink == nil { pacerTimer?.cancel(); pacerTimer = nil }
@@ -760,6 +762,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         names.state = Overlay.enabled ? .on : .off
         names.toolTip = "A small label with what each control does and its value. Drag it where you want it."
         if Overlay.enabled { menu.addItem(withTitle: "Reset Label Position", action: #selector(resetOverlay), keyEquivalent: "") }
+        // Custom build: a recording of the ball for Claude to read (nana)
+        let rec = menu.addItem(withTitle: BallRecorder.active ? "Recording the Ball… (move it now)" : "Record Ball Movement (15 s)",
+                               action: BallRecorder.active ? nil : #selector(recordBall), keyEquivalent: "")
+        rec.toolTip = "Records 15 seconds of the panel's balls and what Panel Hub does with them, then shows the file in Finder to send."
         if NSEvent.modifierFlags.contains(.option) {  // testing only: shown while Option is held
             menu.addItem(withTitle: "Light All LEDs", action: #selector(toggleAllLEDs), keyEquivalent: "").state = panel.allLEDs ? .on : .off
         }
@@ -780,6 +786,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func quit() { NSApp.terminate(nil) }
     @objc private func switchToOfficial() { CustomBuild.switchToOfficial() }
+
+    /// Custom build: 15 s of ball input and pointer output, with what they depend on, for Claude to read.
+    @objc private func recordBall() {
+        let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "-"
+        let screens = NSScreen.screens.map { s in
+            "\(Int(s.frame.width))x\(Int(s.frame.height)) at \(Int(s.frame.minX)),\(Int(s.frame.minY)) scale \(s.backingScaleFactor) \(s.maximumFramesPerSecond) Hz"
+        }
+        let info = ProcessInfo.processInfo
+        BallRecorder.onDone = { url in
+            if let url {
+                Overlay.shared.show("Recording saved: send the file shown in Finder")
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            } else {
+                Overlay.shared.show("Recording couldn't be saved")
+            }
+        }
+        BallRecorder.begin(header: [
+            "\(CustomBuild.name) \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"), macOS \(info.operatingSystemVersionString)",
+            "panel: \(panel.connected ? (panel.isUSB ? "USB" : "Bluetooth") : "not connected"), battery \(panel.battery.map { "\($0.level) %\($0.charging ? " charging" : "")" } ?? "-")",
+            "front app: \(front), preset: \(lastTarget ?? "-"), paused: \(paused), Mapping open: \(mapperWindow.model != nil)",
+            "pointer smoothing \(mapper.pointerSmooth) s, low power mode \(info.isLowPowerModeEnabled), thermal state \(info.thermalState.rawValue)",
+            "screens: " + screens.joined(separator: "; "),
+        ])
+        Overlay.shared.show("Recording 15 s: move the Mouse ball (and the colour balls) as usual")
+    }
     @objc private func installStreamDeckPlugin() { StreamDeckPlugin.install() }
     @objc private func toggleOverlay() { Overlay.enabled.toggle() }
     @objc private func toggleElement() { elementSwitch.toggle() }

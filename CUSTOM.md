@@ -138,6 +138,10 @@ acceleration 2, upstream's tuned values).
   Primary page's Master Offset knob.
 - custom.16: the Offset toggle is also a link on any button's card in Resolve ("Make it the Offset toggle"),
   where nana looked for it.
+- custom.17: menu bar "Record Ball Movement (15 s)" (Recorder.swift): logs ball report 5 raw values as they
+  arrive, decoded events, Mouse ball moves after acceleration with the replay delay, every pointer timer tick,
+  every posted pointer move (read-back, aim, target) and paced colour ball counts, with app/macOS/panel
+  (USB or Bluetooth)/screen info, to ~/Library/Logs/Panel Hub Custom/Ball recording <date>.txt, shown in Finder.
 
 ## Build and install on the Mac
 
