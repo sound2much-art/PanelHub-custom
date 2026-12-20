@@ -784,5 +784,19 @@ hdrProfile.layouts["default"]?.controls["ring 1"] = steadyScroll
 let steadySpin = (0..<4).map { _ in hdrRun(.move(.ring(1), 5), after: 0.005) }
 check(steadySpin.allSatisfy { $0 == [.scroll(20)] }, "acceleration 0: steady: \(steadySpin)")
 
+// custom.18: the pointer and colour-ball clock keeps its pace while the main thread is busy (on the main queue it
+// fired 148 times in 13.5 s, up to 200 ms apart)
+final class TickLog { var times: [Double] = [] }  // only touched on Realtime.queue
+let clockTicks = TickLog()
+let clock = Realtime.timer(rate: 240) { clockTicks.times.append(ProcessInfo.processInfo.systemUptime) }
+let busyUntil = ProcessInfo.processInfo.systemUptime + 0.5
+var busy = 0.0
+while ProcessInfo.processInfo.systemUptime < busyUntil { busy += sin(busy) }  // main thread fully taken
+let clockSeen: [Double] = Realtime.queue.sync { clock.cancel(); return clockTicks.times }
+let clockGap = zip(clockSeen.dropFirst(), clockSeen).map { $0 - $1 }.max() ?? 1
+check(clockSeen.count >= 80 && clockGap < 0.05,
+      "clock while main is busy: \(clockSeen.count) ticks in 0.5 s (240 a second wanted), longest gap \(Int(clockGap * 1000)) ms")
+print("clock: \(clockSeen.count) ticks in 0.5 s, longest gap \(String(format: "%.1f", clockGap * 1000)) ms")
+
 if failures > 0 { print("\(failures) test(s) failed"); exit(1) }
 print("tests ok")

@@ -17,20 +17,31 @@ enum MouseSender {
     /// Modifier bits held on the Mac now.
     private(set) static var held: UInt = 0
     private static var lastClick: (button: Int, time: TimeInterval, at: CGPoint, count: Int)?
-    /// Fractions of a point not yet in the events' whole-point delta fields.
-    private static var remainder = CGPoint.zero
-    /// Where we last put the pointer, fractions included (the Mac may keep it to the pixel), and when.
-    private static var aim: CGPoint?
-    private static var aimAt: TimeInterval = 0
     /// Seconds the pointer trails the ball (0 = move at each report). App sets it from the Mouse ball.
     static var smoothing = Mapper.pointerSmoothDefault / 1000
-    private static var track = (x: PointerTrack(), y: PointerTrack())
-    private static var cadence = ReportCadence()
-    /// Replay time of the last tick: never goes back, even when the delay grows.
-    private static var played = -Double.infinity
-    private static var ticker: DispatchSourceTimer?
     /// Pointer events a second while gliding (a good mouse sends 1000).
     private static let rate = 240.0
+
+    /// The Mouse ball's pointer, touched only on Realtime.queue (custom.18): it glides on its own clock, not
+    /// the main thread's. On the main queue the 240-a-second timer fired 148 times in 13.5 s, 17 to 200 ms
+    /// apart, and the pointer went in jumps of up to 300 points (nana's recording, 20 Dec 2026).
+    private enum Glide {
+        static let source = CGEventSource(stateID: .hidSystemState)
+        static var smoothing = MouseSender.smoothing
+        static var track = (x: PointerTrack(), y: PointerTrack())
+        static var cadence = ReportCadence()
+        /// Replay time of the last tick: never goes back, even when the delay grows.
+        static var played = -Double.infinity
+        static var ticker: DispatchSourceTimer?
+        /// Fractions of a point not yet in the events' whole-point delta fields.
+        static var remainder = CGPoint.zero
+        /// Where we last put the pointer, fractions included (the Mac may keep it to the pixel), and when.
+        static var aim: CGPoint?
+        static var aimAt: TimeInterval = 0
+        /// Copies of the main thread's mouse buttons and modifier keys held, for drags and Cmd-moves.
+        static var buttons: Set<Int> = []
+        static var flags = CGEventFlags(rawValue: 0)
+    }
 
     static func post(_ a: MouseAction) {
         switch a {
@@ -56,8 +67,7 @@ enum MouseSender {
         for b in down.sorted() { button(b, down: false) }
         owners = [:]
         apply()
-        remainder = .zero
-        stopGliding()
+        Realtime.queue.async { stopGliding(); Glide.remainder = .zero }
         letGo()
     }
 
@@ -86,6 +96,8 @@ enum MouseSender {
             e.setIntegerValueField(.eventSourceUserData, value: tag)  // Mapping's Shift tap ignores it
             e.post(tap: .cghidEventTap)
         }
+        let f = flags
+        Realtime.queue.async { Glide.flags = f }
         if let tap { CGEvent.tapEnable(tap: tap, enable: held != 0) }
     }
 
@@ -117,68 +129,73 @@ enum MouseSender {
     // MARK: Pointer
 
     /// A ball move: straight away with no smoothing, else spread over time (PointerTrack) and sent `rate` times
-    /// a second, X and Y in one event.
+    /// a second, X and Y in one event. Called on the main thread; the pointer moves on Realtime.queue.
     private static func glide(_ dx: Double, _ dy: Double) {
+        let now = ProcessInfo.processInfo.systemUptime, s = smoothing
+        Realtime.queue.async { add(dx, dy, at: now, smoothing: s) }
+    }
+
+    private static func add(_ dx: Double, _ dy: Double, at now: TimeInterval, smoothing: Double) {
+        Glide.smoothing = smoothing
         guard smoothing > 0 else { move(dx, dy); return }
-        let now = ProcessInfo.processInfo.systemUptime
-        cadence.report(at: now)
+        Glide.cadence.report(at: now)
+        let c = Glide.cadence
         BallRecorder.log("add", String(format: "%.3f %.3f delay=%.4f mean=%.4f dev=%.4f smoothing=%.3f",
-                                       dx, dy, max(smoothing, cadence.delay), cadence.mean, cadence.dev, smoothing))
-        if dx != 0 { track.x.add(dx, at: now, span: cadence.mean) }
-        if dy != 0 { track.y.add(dy, at: now, span: cadence.mean) }
-        guard ticker == nil else { return }
-        let t = DispatchSource.makeTimerSource(queue: .main)
-        t.schedule(deadline: .now(), repeating: 1 / rate, leeway: .microseconds(500))
-        t.setEventHandler { tick() }
-        t.resume()
-        ticker = t
+                                       dx, dy, max(smoothing, c.delay), c.mean, c.dev, smoothing))
+        if dx != 0 { Glide.track.x.add(dx, at: now, span: c.mean) }
+        if dy != 0 { Glide.track.y.add(dy, at: now, span: c.mean) }
+        guard Glide.ticker == nil else { return }
+        Glide.ticker = Realtime.timer(rate: rate) { tick() }
     }
 
     private static func tick() {
         // Smoothing is the least delay; the panel's own rhythm (measured) can need more.
         let now = ProcessInfo.processInfo.systemUptime
-        let at = max(played, now - max(smoothing, cadence.delay))
-        played = at
-        let dx = track.x.take(at: at), dy = track.y.take(at: at)
+        let at = max(Glide.played, now - max(Glide.smoothing, Glide.cadence.delay))
+        Glide.played = at
+        let dx = Glide.track.x.take(at: at), dy = Glide.track.y.take(at: at)
         BallRecorder.log("tick", String(format: "%.4f %.3f %.3f", now - at, dx, dy))
         if dx != 0 || dy != 0 { move(dx, dy) }
-        if track.x.idle && track.y.idle { stopGliding() }
+        if Glide.track.x.idle && Glide.track.y.idle { stopGliding() }
     }
 
     private static func stopGliding() {
-        ticker?.cancel()
-        ticker = nil
-        track = (PointerTrack(), PointerTrack())
-        played = -Double.infinity
+        Glide.ticker?.cancel()
+        Glide.ticker = nil
+        Glide.track = (PointerTrack(), PointerTrack())
+        Glide.played = -Double.infinity
     }
 
-    /// Moves the pointer by a fraction of a point too: on a Retina screen half a point is a pixel.
+    /// Moves the pointer by a fraction of a point too: on a Retina screen half a point is a pixel. Realtime.queue.
     private static func move(_ dx: Double, _ dy: Double) {
         let here = location
         let now = ProcessInfo.processInfo.systemUptime
         // Our own position, with its fractions, while we keep moving it. The Mac applies a posted move a moment
         // later, so reading the pointer back one tick on can still give the one before; starting from that sent
         // it a step back each time (choppy). After a pause, or far off (the Mac's own mouse moved it): where it is.
-        let ours = aim.map { now - aimAt < 0.1 && abs($0.x - here.x) < 40 && abs($0.y - here.y) < 40 } ?? false
+        let aim = Glide.aim
+        let ours = aim.map { now - Glide.aimAt < 0.1 && abs($0.x - here.x) < 40 && abs($0.y - here.y) < 40 } ?? false
         let from = ours ? aim ?? here : here
         let to = clamp(CGPoint(x: from.x + dx, y: from.y + dy), from: from)
         BallRecorder.log("move", "\(BallRecorder.point(here)) \(BallRecorder.point(aim)) \(BallRecorder.point(to)) ours=\(ours)")
         guard to != from else { return }
-        aim = to
-        aimAt = now
-        let want = CGPoint(x: to.x - from.x + remainder.x, y: to.y - from.y + remainder.y)
+        Glide.aim = to
+        Glide.aimAt = now
+        let r = Glide.remainder
+        let want = CGPoint(x: to.x - from.x + r.x, y: to.y - from.y + r.y)
         let step = CGPoint(x: want.x.rounded(.towardZero), y: want.y.rounded(.towardZero))
-        remainder = CGPoint(x: want.x - step.x, y: want.y - step.y)
+        Glide.remainder = CGPoint(x: want.x - step.x, y: want.y - step.y)
         let type: CGEventType, cg: CGMouseButton
+        let down = Glide.buttons
         if down.contains(0) { type = .leftMouseDragged; cg = .left }
         else if down.contains(1) { type = .rightMouseDragged; cg = .right }
         else if down.contains(2) { type = .otherMouseDragged; cg = .center }
         else { type = .mouseMoved; cg = .left }
-        guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: to, mouseButton: cg) else { return }
+        guard let e = CGEvent(mouseEventSource: Glide.source, mouseType: type, mouseCursorPosition: to, mouseButton: cg) else { return }
         e.setIntegerValueField(.mouseEventDeltaX, value: Int64(step.x))
         e.setIntegerValueField(.mouseEventDeltaY, value: Int64(step.y))
         e.setIntegerValueField(.eventSourceUserData, value: tag)
-        e.flags = flags
+        e.flags = Glide.flags
         e.post(tap: .cghidEventTap)
     }
 
@@ -328,7 +345,7 @@ enum MouseSender {
         grab = nil
         send(.leftMouseUp, at: g.at)
         send(.mouseMoved, at: g.home)
-        aim = nil
+        Realtime.queue.async { Glide.aim = nil }
     }
 
     private static func click(_ x: Double, _ y: Double, count: Int) {
@@ -376,6 +393,8 @@ enum MouseSender {
         } else {
             guard down.remove(b) != nil else { return }
         }
+        let held = down
+        Realtime.queue.async { Glide.buttons = held }
         guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: cg) else { return }
         e.setIntegerValueField(.mouseEventClickState, value: Int64(lastClick?.button == b ? lastClick?.count ?? 1 : 1))
         if b == 2 { e.setIntegerValueField(.mouseEventButtonNumber, value: 2) }

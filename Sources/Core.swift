@@ -1411,3 +1411,20 @@ extension AppControls {
     /// Wheels a ball can take: bindings with at least an X and a Y.
     var wheels: [Binding] { bindings.filter { $0.members.count >= 2 } }
 }
+
+/// Custom build (custom.18): a steady clock for what has to move smoothly (the Mouse ball's pointer, the colour
+/// balls' counts to Resolve), on its own high-priority queue. On the main queue these 240-a-second timers waited
+/// behind the app's own work (windows, the on-screen label, Mapping) and fired 17 to 200 ms apart. `.strict`:
+/// macOS may not bunch these timers to save power.
+enum Realtime {
+    static let queue = DispatchQueue(label: "local.panelhub.custom.realtime", qos: .userInteractive)
+
+    /// A repeating timer on `queue`, first fire now. Cancel it on `queue`.
+    static func timer(rate: Double, _ handler: @escaping () -> Void) -> DispatchSourceTimer {
+        let t = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
+        t.schedule(deadline: .now(), repeating: 1 / rate, leeway: .microseconds(250))
+        t.setEventHandler(handler: handler)
+        t.resume()
+        return t
+    }
+}

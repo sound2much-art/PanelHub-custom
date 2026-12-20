@@ -142,6 +142,13 @@ acceleration 2, upstream's tuned values).
   arrive, decoded events, Mouse ball moves after acceleration with the replay delay, every pointer timer tick,
   every posted pointer move (read-back, aim, target) and paced colour ball counts, with app/macOS/panel
   (USB or Bluetooth)/screen info, to ~/Library/Logs/Panel Hub Custom/Ball recording <date>.txt, shown in Finder.
+- custom.18: nana's first recording (Bluetooth, Mapping open) showed the cause of the choppy Mouse ball and colour
+  balls: their 240 Hz timers ran on the main queue and fired 148 times in 13.5 s, 17 to 230 ms apart, so the
+  pointer jumped up to 300 points and Resolve got 161 counts at once, while the panel input itself arrived on
+  time. Both now run on their own high-priority clock (Realtime in Core.swift: a userInteractive queue, strict
+  timers that macOS may not bunch): the pointer state in Mouse.swift (Glide) and the colour ball pacer
+  (BallPacer in App.swift). The recorder is thread-safe. Test: the clock keeps 240 a second while the main thread
+  is fully busy.
 
 ## Build and install on the Mac
 

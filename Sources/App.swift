@@ -241,39 +241,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         showOverlay(e, t)
     }
 
-    // MARK: Custom build: colour balls to Resolve, a count at a time (EncoderPacer)
+    // MARK: Custom build: colour balls to Resolve, a count at a time (BallPacer)
 
-    private var pacer = EncoderPacer()
-    private var pacerTimer: DispatchSourceTimer?
-    private weak var pacerLink: AppLink?
-
-    private func pace(_ counts: [PacedCount], link: AppLink?) {
-        guard let link else { return }
-        if pacerLink !== link { stopPacing(); pacerLink = link }
-        let now = ProcessInfo.processInfo.systemUptime
-        counts.forEach { pacer.add($0, at: now) }
-        guard pacerTimer == nil else { return }
-        let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now(), repeating: 1.0 / 240, leeway: .microseconds(500))
-        timer.setEventHandler { [weak self] in self?.paceTick() }
-        timer.resume()
-        pacerTimer = timer
-    }
-
-    private func paceTick() {
-        for c in pacer.take(at: ProcessInfo.processInfo.systemUptime) {
-            BallRecorder.log("out", "\(c.panel) \(c.encoder) \(c.amount)")
-            pacerLink?.send(Hub.frame(Hub.encoderChange, [.u32(c.panel), .u32(c.encoder), .f32(Float(c.amount))]))
-        }
-        if pacer.idle || pacerLink == nil { pacerTimer?.cancel(); pacerTimer = nil }
-    }
-
-    private func stopPacing() {
-        pacerTimer?.cancel()
-        pacerTimer = nil
-        pacer = EncoderPacer()
-        pacerLink = nil
-    }
+    private let ballPacer = BallPacer()
+    private func pace(_ counts: [PacedCount], link: AppLink?) { ballPacer.add(counts, link: link) }
+    private func stopPacing() { ballPacer.stop() }
 
     /// Mouse on Mapping's drawing, as if on the panel (Thomas, 5 Dec 2026).
     private var emulating: Bool { mapperWindow.model?.emulate == true }
@@ -902,5 +874,42 @@ struct MenuHeader: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
         .frame(width: 270, alignment: .leading)
+    }
+}
+
+/// Custom build: the colour balls' counts to the app (Resolve), spread evenly (EncoderPacer), on Realtime.queue.
+/// On the main queue its timer fired up to 230 ms late and sent 161 counts at once (nana's recording, custom.17).
+final class BallPacer: @unchecked Sendable {
+    // Only on Realtime.queue
+    private var pacer = EncoderPacer()
+    private var timer: DispatchSourceTimer?
+    private weak var link: AppLink?
+
+    func add(_ counts: [PacedCount], link: AppLink?) {
+        guard let link else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        Realtime.queue.async { [self] in
+            if self.link !== link { reset(); self.link = link }
+            counts.forEach { pacer.add($0, at: now) }
+            guard timer == nil else { return }
+            timer = Realtime.timer(rate: 240) { [weak self] in self?.tick() }
+        }
+    }
+
+    func stop() { Realtime.queue.async { [self] in reset() } }
+
+    private func tick() {
+        for c in pacer.take(at: ProcessInfo.processInfo.systemUptime) {
+            BallRecorder.log("out", "\(c.panel) \(c.encoder) \(c.amount)")
+            link?.send(Hub.frame(Hub.encoderChange, [.u32(c.panel), .u32(c.encoder), .f32(Float(c.amount))]))
+        }
+        if pacer.idle || link == nil { timer?.cancel(); timer = nil }
+    }
+
+    private func reset() {
+        timer?.cancel()
+        timer = nil
+        pacer = EncoderPacer()
+        link = nil
     }
 }
