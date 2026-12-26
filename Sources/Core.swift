@@ -494,7 +494,10 @@ struct PlayWatch {
 
     /// "01:00:12:05" (or with ";" for drop frame) as a number that rises with time; nil if the text has none.
     static func position(_ text: String) -> Int? {
-        let c = Array(text)
+        // Resolve draws highlighted characters with the high bit set (byte | 0x80): read them plain
+        let c: [Character] = text.unicodeScalars.map { u -> Character in
+            u.value >= 0x80 && u.value <= 0xFF ? Character(Unicode.Scalar(UInt8(u.value & 0x7F))) : Character(u)
+        }
         guard c.count >= 11 else { return nil }
         for i in 0...(c.count - 11) {
             let digits = [0, 1, 3, 4, 6, 7, 9, 10].map { c[i + $0] }
@@ -524,6 +527,54 @@ struct PlayWatch {
         guard t - newest.at < max(0.15, gaps[gaps.count / 2] * 2.5) else { return nil }
         guard changes.suffix(3).allSatisfy({ $0.step == newest.step }) else { return nil }
         return newest.step
+    }
+}
+
+/// Custom build (custom.22): Resolve's play state from everything Panel Hub can see. The timecode on a panel
+/// display (one PlayWatch per display line) is trusted once it has shown playback; until then, the play state
+/// follows the Play / Stop presses Panel Hub sees (panel buttons, its own resumes, Space / J / K / L in Resolve).
+struct PlayState {
+    private var watches: [String: PlayWatch] = [:]
+    private var timecodeProven = false
+    /// From presses: +1 playing, -1 in reverse, nil stopped.
+    var pressed: Int?
+
+    mutating func timecode(_ text: String, key: String, at t: Double) {
+        guard PlayWatch.position(text) != nil else { return }
+        watches[key, default: PlayWatch()].timecode(text, at: t)
+    }
+
+    /// The transport wheel moved: timecode changes until `t` are its own.
+    mutating func jogging(until t: Double) {
+        for k in watches.keys { watches[k]?.ignoreUntil = t }
+    }
+
+    mutating func press(_ mf: Int) {
+        switch mf {
+        case ResolveNav.mfPlay: pressed = 1
+        case ResolveNav.mfPlayReverse: pressed = -1
+        case ResolveNav.mfStop: pressed = nil
+        default: break
+        }
+    }
+
+    /// A key pressed in Resolve: Space plays or stops, L plays, J plays in reverse, K stops (Mac key codes).
+    mutating func key(_ code: UInt16) {
+        switch code {
+        case 49: pressed = pressed == nil ? 1 : nil
+        case 37: pressed = 1
+        case 38: pressed = -1
+        case 40: pressed = nil
+        default: break
+        }
+    }
+
+    mutating func direction(at t: Double) -> Int? {
+        if let d = watches.values.lazy.compactMap({ $0.direction(at: t) }).first {
+            timecodeProven = true
+            return d
+        }
+        return timecodeProven ? nil : pressed
     }
 }
 
@@ -1040,6 +1091,8 @@ struct Mapper {
     /// resolvePlaying from PlayWatch), a turn of the wheel presses Stop, jogs, and once the wheel rests for
     /// transportPause, App calls resumeTransport to play on the same way from where the wheel left it.
     var resolvePlaying: Int?
+    /// Play Reverse / Stop / Play (Mf 13, 14, 15) pressed through this mapper; App reads and clears them.
+    var transportPresses: [Int] = []
     private(set) var transportLastMove = Date.distantPast
     private var transportResume: Int?
     private var resumed: (at: Date, direction: Int)?
@@ -1051,6 +1104,7 @@ struct Mapper {
         guard let d = transportResume, now.timeIntervalSince(transportLastMove) >= Self.transportPause else { return [] }
         transportResume = nil
         resumed = (now, d)
+        transportPresses.append(d > 0 ? ResolveNav.mfPlay : ResolveNav.mfPlayReverse)
         return ResolveNav.press(d > 0 ? ResolveNav.mfPlay : ResolveNav.mfPlayReverse, on: "mf")
     }
     /// Time of the event being handled (handle's `now`), for run().
@@ -1328,6 +1382,9 @@ struct Mapper {
                 else if a.panel == "mf", n < 12 {  // select its Mf menu every time: page [1] = Menu B, else Menu A
                     before = ResolveNav.press(a.page == [1] ? ResolveNav.mfMenuB : ResolveNav.mfMenuA, on: "mf")
                 } else { before = pageSwitch(for: a) }
+                if pressed, a.panel == "mf", [ResolveNav.mfPlayReverse, ResolveNav.mfStop, ResolveNav.mfPlay].contains(n) {
+                    transportPresses.append(n)  // custom build: App keeps the play state it knows of
+                }
                 return before + [Hub.frame(pressed ? Hub.buttonDown : Hub.buttonUp, [.u32(p), .u32(UInt32(n))])]
             }
             if a.type == .resetBall || a.type == .resetRing, pressed, let b = a.ball {
@@ -1430,6 +1487,7 @@ struct Mapper {
                         if let d = resolvePlaying ?? ours {
                             stop = ResolveNav.press(ResolveNav.mfStop, on: "mf")
                             transportResume = d
+                            transportPresses.append(ResolveNav.mfStop)
                         }
                     }
                     resumed = nil

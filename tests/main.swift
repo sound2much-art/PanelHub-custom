@@ -232,6 +232,26 @@ tm.resolvePlaying = -1
 let reverseTurn = tm.handle(.move(.ring(2), 1), profile: ap, mode: nil, controls: nil, now: tStart.addingTimeInterval(10))
 check(mfButton(reverseTurn) == 14 && mfButton(tm.resumeTransport(now: tStart.addingTimeInterval(10.5))) == 13,
       "playing in reverse: plays on in reverse (Mf 13)")
+check(tm.transportPresses.suffix(2) == [14, 13], "the mapper reports its Stop and Play: \(tm.transportPresses)")
+
+// custom.22: highlighted timecode (high bit set), and the play state from presses until the timecode shows playback
+let highlightedChars: [Character] = "01:00:12:05".unicodeScalars.map { Character(Unicode.Scalar(UInt8($0.value) | 0x80)) }
+let highlighted = String(highlightedChars)
+check(PlayWatch.position(highlighted) == 361205, "highlighted timecode")
+var ps = PlayState()
+ps.press(15)
+check(ps.direction(at: 1) == 1, "Play pressed: playing")
+ps.press(14)
+check(ps.direction(at: 1) == nil, "Stop pressed: stopped")
+ps.key(49)
+let afterSpace = ps.direction(at: 1)
+ps.key(49)
+let afterSpace2 = ps.direction(at: 1)
+ps.key(38)
+check(afterSpace == 1 && afterSpace2 == nil && ps.direction(at: 1) == -1, "Space toggles, J plays in reverse")
+for i in 0..<6 { ps.timecode(String(format: "01:00:00:%02d", i), key: "mf 1 0", at: 10 + Double(i) * 0.04) }
+check(ps.direction(at: 10.22) == 1, "timecode playing forward wins over the presses")
+check(ps.direction(at: 12) == nil, "timecode shown playback once: trusted, now stopped")
 
 // Resolve pages: labels split into columns, and switching to an action's page before sending it
 for (line, want) in [("  Sizing    Primary      Log    ", ["Sizing", "Primary", "Log"]),

@@ -158,6 +158,11 @@ acceleration 2, upstream's tuned values).
   Stopped: the wheel only jogs, as before. Play speed (J/L x2, x4) comes back as normal speed. The recorder logs
   the timecode, jog and resume. Unverified on Resolve: Mf 14 = Stop, and that Resolve updates the Mf timecode
   while it plays.
+- custom.22: nana: custom.21 "did nothing" during playback, so the play state wasn't seen. PlayState: a timecode
+  on any panel display line (each line its own PlayWatch, highlighted high-bit characters read plain) is trusted
+  once it has shown playback; until then the play state follows the Play/Stop presses Panel Hub sees (Mf 13/14/15
+  from panel buttons, its own Stop and play-on) and Space / J / K / L typed in Resolve (global key monitor,
+  Accessibility). The recorder logs presses and keys too.
 
 ## Build and install on the Mac
 

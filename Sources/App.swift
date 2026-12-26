@@ -54,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         noNap = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
                                                       reason: "Panel Hub turns the panel's input into pointer moves and app input")
         panel.active = !paused  // a pause survives a relaunch: leave the panel asleep
+        watchResolveKeys()  // custom build
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let menu = NSMenu()
         menu.delegate = self
@@ -229,8 +230,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         mapper.resolvePage = elementMapper.resolvePage
         mapper.paceBalls = true
         let now = Date()
-        mapper.resolvePlaying = playWatch.direction(at: ProcessInfo.processInfo.systemUptime)  // custom build
+        mapper.resolvePlaying = playState.direction(at: ProcessInfo.processInfo.systemUptime)  // custom build
         for msg in mapper.handle(e, profile: t.profile, mode: t.link?.mode, controls: t.link?.controls, now: now) { t.link?.send(msg) }
+        takeTransportPresses()
         if mapper.transportLastMove == now { transportMoved(t.link) }
         if !mapper.paced.isEmpty { pace(mapper.paced, link: t.link); mapper.paced = [] }
         elementMapper.resolvePage = mapper.resolvePage
@@ -244,26 +246,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         showOverlay(e, t)
     }
 
-    // MARK: Custom build: the transport wheel while Resolve plays (custom.21)
-    // Resolve ignores the wheel during playback. PlayWatch reads whether it plays from the timecode Resolve writes
-    // on the Mf display; the Mapper then stops playback for the turn, and after the wheel rests Resolve plays on.
+    // MARK: Custom build: the transport wheel while Resolve plays (custom.21, custom.22)
+    // Resolve ignores the wheel during playback. PlayState tells whether it plays (timecode on the panel displays,
+    // else the Play / Stop presses seen); the Mapper then stops playback for the turn, and after the wheel rests
+    // Resolve plays on from there.
 
-    private var playWatch = PlayWatch()
+    private var playState = PlayState()
     private weak var resumeLink: AppLink?
     private var resumeCheck: DispatchWorkItem?
+    private var keyWatch: Any?
 
     private func watchTimecode(_ link: AppLink, _ panelID: UInt32, _ display: Int, _ line: Int) {
-        guard panelID == Hub.panelID("mf"), let text = link.displays["\(panelID) \(display) \(line)"],
-              PlayWatch.position(text) != nil else { return }
+        let key = "\(panelID) \(display) \(line)"
+        guard let text = link.displays[key], PlayWatch.position(text) != nil else { return }
         let t = ProcessInfo.processInfo.systemUptime
-        playWatch.timecode(text, at: t)
-        let playing: String = playWatch.direction(at: t).map { "\($0)" } ?? "no"
-        BallRecorder.log("tc", "\(display) \(line) |\(text)| playing=\(playing)")
+        playState.timecode(text, key: key, at: t)
+        let playing: String = playState.direction(at: t).map { "\($0)" } ?? "no"
+        BallRecorder.log("tc", "\(key) |\(text)| playing=\(playing)")
+    }
+
+    private func takeTransportPresses() {
+        for n in mapper.transportPresses { playState.press(n) }
+        if !mapper.transportPresses.isEmpty { BallRecorder.log("press", "\(mapper.transportPresses)") }
+        mapper.transportPresses = []
+    }
+
+    /// Space, J, K, L typed in Resolve (or sent by a panel button) play and stop it.
+    private func watchResolveKeys() {
+        keyWatch = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            guard let self, !e.isARepeat, e.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+                  NSWorkspace.shared.frontmostApplication?.localizedName?.hasPrefix("DaVinci Resolve") == true else { return }
+            self.playState.key(e.keyCode)
+            BallRecorder.log("key", "\(e.keyCode)")
+        }
     }
 
     /// The transport wheel moved: its own timecode changes aren't playback; play on once it rests.
     private func transportMoved(_ link: AppLink?) {
-        playWatch.ignoreUntil = ProcessInfo.processInfo.systemUptime + Mapper.transportPause + 0.1
+        playState.jogging(until: ProcessInfo.processInfo.systemUptime + Mapper.transportPause + 0.1)
         BallRecorder.log("jog", "resume pending=\(mapper.transportResumePending)")
         guard mapper.transportResumePending else { return }
         resumeLink = link
@@ -285,6 +305,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         BallRecorder.log("resume", "")
         frames.forEach { resumeLink?.send($0) }
+        takeTransportPresses()
     }
 
     // MARK: Custom build: colour balls to Resolve, a count at a time (BallPacer)

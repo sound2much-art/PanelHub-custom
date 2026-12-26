@@ -22,7 +22,8 @@ enum BallRecorder {
                      + " ev = decoded event; add = Mouse ball move given to the pointer (points, after acceleration) with the replay delay;"
                      + " tick = pointer timer step (replay time behind now, dx, dy); move = pointer posted (read-back, our aim, target);"
                      + " out = colour ball count sent to the app (panel, encoder, count);"
-                     + " tc = timecode Resolve wrote on the Mf display (display, line, text, playing); jog = transport wheel moved; resume = played on")
+                     + " tc = timecode Resolve wrote on the Mf display (display, line, text, playing); jog = transport wheel moved; resume = played on;"
+                     + " press = Play/Stop sent (Mf 13 reverse, 14 stop, 15 play); key = Space/J/K/L typed in Resolve (key code)")
         start = ProcessInfo.processInfo.systemUptime
         active = true
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { finish() }
