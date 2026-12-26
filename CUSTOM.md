@@ -215,3 +215,7 @@ Quit Panel Hub Custom, delete `/Applications/Panel Hub Custom.app` and, if wante
 - build.sh (26 Dec 2026, nana: the install takes too long): the tests and the app compile at the same time, and
   `build.sh install` builds only for the Mac's own chip (was three compiles one after another: tests, Apple
   Silicon, Intel). Plain build and dmg stay universal.
+- custom.26: presets with custom.23's "Toggle two menu commands" didn't load in custom.24 and 25 (the kind was
+  removed), and the starter preset was then written over a preset named Default. Now an unknown kind loads as
+  nothing chosen, custom.23's toggles become Color / Edit or Selection / Trim, a preset that can't be read is
+  copied to Application Support/Panel Hub Custom/Unreadable presets/, and a starter never replaces a file.

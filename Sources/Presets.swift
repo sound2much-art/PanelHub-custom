@@ -57,9 +57,11 @@ final class PresetStore: ObservableObject {
                     p.name = url.deletingPathExtension().lastPathComponent
                     p.panel = url.deletingLastPathComponent().lastPathComponent == "Element" ? Profile.element : nil
                     p.migrateShift2()  // custom build
+                    p.migrateMenuToggles()  // custom build
                     found[p.storeKey, default: []].append(p)
                 } catch {
                     NSLog("Panel Hub: skipped preset %@: %@", url.path, "\(error)")
+                    Self.keepUnreadable(url)  // custom build
                 }
             }
         }
@@ -67,6 +69,26 @@ final class PresetStore: ObservableObject {
         active = Dictionary(uniqueKeysWithValues: presets.keys.map { app in
             (app, UserDefaults.standard.string(forKey: "activePreset.\(app)") ?? presets[app]?.first?.name ?? "")
         })
+    }
+
+    /// Custom build (custom.26): a copy of a preset file this build can't read, before anything can write over it,
+    /// in Application Support/Panel Hub Custom/Unreadable presets/<App>/ (the first copy of each file is kept).
+    private static func keepUnreadable(_ url: URL) {
+        let fm = FileManager.default
+        let relative = url.path.replacingOccurrences(of: folder.path + "/", with: "")
+        let dest = folder.deletingLastPathComponent().appendingPathComponent("Unreadable presets", isDirectory: true)
+            .appendingPathComponent(relative)
+        guard !fm.fileExists(atPath: dest.path) else { return }
+        try? fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? fm.copyItem(at: url, to: dest)
+    }
+
+    /// Custom build (custom.26): a starter preset never replaces a file that is there (one this build can't read):
+    /// it takes "Default", else "Default 2"... Before, a preset that didn't load was overwritten by the starter.
+    private func writeStarter(_ p: Profile, as name: String = "Default") {
+        var free = name, n = 2
+        while FileManager.default.fileExists(atPath: file(p.storeKey, free).path) { free = "\(name) \(n)"; n += 1 }
+        write(p, as: free)
     }
 
     /// First launch: bring over BlackTangent's profiles and settings, then add starters for apps with no preset.
@@ -81,11 +103,11 @@ final class PresetStore: ObservableObject {
         load()  // so the starters below see the migrated presets and don't overwrite them
         for url in Bundle.main.urls(forResourcesWithExtension: "json", subdirectory: "Profiles") ?? [] {
             if let p = try? JSONDecoder().decode(Profile.self, from: Data(contentsOf: url)), presets[p.app] == nil {
-                write(p, as: "Default")
+                writeStarter(p)
             }
         }
         if presets[Profile.anyApp] == nil {
-            write(Profile(app: Profile.anyApp, layouts: [Profile.defaultLayout: Layout()]), as: "Default")
+            writeStarter(Profile(app: Profile.anyApp, layouts: [Profile.defaultLayout: Layout()]))
         }
         load()
     }
@@ -127,7 +149,7 @@ final class PresetStore: ObservableObject {
         if let existing = presets.values.joined().first(where: { $0.bundleID == bundleID }) { return existing.app }
         var app = name, n = 2
         while presets[app] != nil { app = "\(name) \(n)"; n += 1 }  // don't clash with a Tangent app's presets
-        write(Profile(app: app, layouts: [Profile.defaultLayout: Layout()], bundleID: bundleID), as: "Default")
+        writeStarter(Profile(app: app, layouts: [Profile.defaultLayout: Layout()], bundleID: bundleID))
         load()
         return app
     }
@@ -196,7 +218,7 @@ final class PresetStore: ObservableObject {
                     .map(\.storeKey).max(by: { $0.count < $1.count }),
                   var p = current(base) else { continue }
             p.app = app
-            write(p, as: p.name ?? "Default")
+            writeStarter(p, as: p.name ?? "Default")
             load()
         }
     }

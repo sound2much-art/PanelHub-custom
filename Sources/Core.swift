@@ -351,7 +351,17 @@ struct Assignment: Codable, Equatable {
         screenDrag, screenClick,   // custom build: drag / click a spot in the app's window (Warp Engine style)
         hdrExposure, hdrZones,     // custom build: Resolve's HDR palette, an exposure on a knob / the zones shown
         mouseScroll,               // custom build: a ring or knob scrolls like a mouse wheel
-        pageToggle, trimToggle }   // custom build: Resolve: Color / Edit page, Selection / Trim mode, each press the other
+        pageToggle, trimToggle     // custom build: Resolve: Color / Edit page, Selection / Trim mode, each press the other
+
+        /// Custom build (custom.26): a kind this build doesn't know (an older or newer build wrote it) no longer makes
+        /// the whole preset unreadable. custom.24 dropped custom.23's "menuToggle" and nana's Resolve preset stopped
+        /// loading. "menuToggle" becomes the page toggle (Profile.migrateMenuToggles makes Selection / Trim ones
+        /// trimToggle); anything else becomes a menu command with nothing chosen, which does nothing.
+        init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Self(rawValue: raw) ?? (raw == "menuToggle" ? .pageToggle : .menuItem)
+        }
+    }
     var type: Kind
     var id: String?             // hex Tangent ID for parameter/reset/action/menu/mode; streamDeck: the MCP Deck action's ID
     var ball: Int?              // resetBall / resetRing: resets what ball n (X, Y) or ring n is assigned to; speed: wheel n, nil = all
@@ -729,6 +739,34 @@ struct Profile: Codable, Equatable {
 
     /// Custom build: custom.6 made "Shift 2" a button going to bank 2; Shift 2 is its own layer now. Turns those
     /// buttons into Shift 2 buttons and, when nothing else in the layout uses banks, moves bank 2 into Shift 2.
+    /// Custom build (custom.26): custom.23's "menuToggle" buttons (two menu paths) load as pageToggle (Kind's
+    /// decoder); those that switched Selection / Trim become trimToggle. The menu paths aren't used any more.
+    mutating func migrateMenuToggles() {
+        func fix(_ d: [String: Assignment]?) -> [String: Assignment]? {
+            d?.mapValues { a in
+                guard a.type == .pageToggle, let path = a.menuPath else { return a }
+                var b = a
+                let words = path.joined(separator: " ").lowercased()
+                if words.contains("trim") || words.contains("selection") { b.type = .trimToggle }
+                b.menuPath = nil
+                return b
+            }
+        }
+        for (name, var l) in layouts {
+            l.controls = fix(l.controls) ?? [:]
+            l.shift = fix(l.shift)
+            l.shift2 = fix(l.shift2)
+            l.banks = l.banks?.mapValues { b in
+                var b = b
+                b.controls = fix(b.controls) ?? [:]
+                b.shift = fix(b.shift)
+                b.shift2 = fix(b.shift2)
+                return b
+            }
+            layouts[name] = l
+        }
+    }
+
     mutating func migrateShift2() {
         func isOld(_ a: Assignment?) -> Bool { a?.type == .bank && a?.title == "Shift 2" && a?.bank == 2 && a?.step == nil }
         for (name, var l) in layouts {

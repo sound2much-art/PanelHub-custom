@@ -207,6 +207,26 @@ pwJog.ignoreUntil = 11
 for i in 0..<6 { pwJog.timecode(String(format: "01:00:00:%02d", i), at: 10 + Double(i) * 0.04) }
 check(pwJog.direction(at: 10.22) == nil, "the wheel's own jog isn't playback")
 
+// custom.26: a preset with a kind this build doesn't know still loads (custom.23's menuToggle stopped nana's loading)
+let oldPreset = """
+{"app": "DaVinci Resolve", "layouts": {"default": {"controls": {
+  "b1": {"type": "menuToggle", "menuPath": ["Workspace", "Switch to Page", "Color"], "menuPath2": ["Workspace", "Switch to Page", "Edit"]},
+  "b2": {"type": "menuToggle", "menuPath": ["Trim", "Selection Mode"], "menuPath2": ["Trim", "Trim Edit Mode"]},
+  "b3": {"type": "someLaterKind"}, "b4": {"type": "keys"}},
+  "shift": {"b5": {"type": "menuToggle", "menuPath": ["Trim", "Selection Mode"]}}}}}
+"""
+if var oldP = try? JSONDecoder().decode(Profile.self, from: Data(oldPreset.utf8)) {
+    oldP.migrateMenuToggles()
+    let oldC: [String: Assignment] = oldP.layouts["default"]?.controls ?? [:]
+    let oldS: [String: Assignment] = oldP.layouts["default"]?.shift ?? [:]
+    let oldKinds: [Assignment.Kind?] = [oldC["b1"]?.type, oldC["b2"]?.type, oldS["b5"]?.type, oldC["b3"]?.type, oldC["b4"]?.type]
+    let wantKinds: [Assignment.Kind?] = [.pageToggle, .trimToggle, .trimToggle, .menuItem, .keys]
+    check(oldKinds == wantKinds, "old and unknown kinds load: menuToggle -> page / trim toggle, unknown -> nothing chosen")
+    check(oldC["b1"]?.menuPath == nil, "the old toggle's menu paths are dropped")
+} else {
+    check(false, "a preset with custom.23's menuToggle loads")
+}
+
 // Transport wheel while Resolve plays: each step goes Stop, jog, Play the same way, with no wait (custom.25)
 func cmds(_ d: [Data]) -> [UInt32] { d.map { cmdAndFields($0).0 } }
 func mfButton(_ d: [Data]) -> UInt32? { d.first.map { cmdAndFields($0).1.last ?? 0 } }
