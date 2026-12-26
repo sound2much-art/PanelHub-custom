@@ -163,11 +163,14 @@ acceleration 2, upstream's tuned values).
   once it has shown playback; until then the play state follows the Play/Stop presses Panel Hub sees (Mf 13/14/15
   from panel buttons, its own Stop and play-on) and Space / J / K / L typed in Resolve (global key monitor,
   Accessibility). The recorder logs presses and keys too.
-- custom.23: button kind "Toggle two menu commands" (menuToggle: menuPath and menuPath2): each press picks the
-  other one; if the app ticks the current one in its menu (AXMenuItemMarkChar), the press follows that, else it
-  alternates by count. In Resolve, one-click presets on the card find the items by title in its menu bar:
-  "Color / Edit page" (Color and Edit under a menu with "Page" in its name, e.g. Workspace › Switch to Page) and
-  "Selection / Trim mode" (Selection Mode and Trim Edit Mode). Asked by nana.
+- custom.23 had a "Toggle two menu commands" kind with pickers; nana wanted no menu, just the two toggles: in
+  custom.24 they are two button kinds for Resolve, "Color / Edit page toggle" (pageToggle) and "Selection / Trim
+  toggle" (trimToggle). Each press goes to the other side: Resolve's menu items are found by title (Color and
+  Edit under a menu with "Page" in its name; Selection Mode and Trim Edit Mode), read once and cached, and the
+  side that isn't ticked is pressed (by count when neither is ticked). Without the menu items: Resolve's default
+  keys (Shift-6 Color, Shift-4 Edit, A, T).
+- custom.24: the transport wheel plays on sooner after it stops (nana: "almost a second"): at rest after 2.5 times
+  its usual report gap in the turn, 0.1 to 0.3 s (was a fixed 0.3 s).
 
 ## Build and install on the Mac
 

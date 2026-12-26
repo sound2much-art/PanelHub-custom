@@ -218,8 +218,9 @@ check(cmds(playTurn) == [Hub.buttonDown, Hub.buttonUp, Hub.encoderChange] && mfB
       "playing: Stop (Mf 14), then the jog")
 let sameTurn = tm.handle(.move(.ring(2), 1), profile: ap, mode: nil, controls: nil, now: tStart.addingTimeInterval(0.05))
 check(cmds(sameTurn) == [Hub.encoderChange] && tm.transportResumePending, "same turn: jog only, play on later")
-check(tm.resumeTransport(now: tStart.addingTimeInterval(0.2)).isEmpty, "wheel not at rest yet: no play")
-let playOn = tm.resumeTransport(now: tStart.addingTimeInterval(0.4))
+check(tm.resumeTransport(now: tStart.addingTimeInterval(0.1)).isEmpty, "wheel not at rest yet: no play")
+check(tm.transportRest < 0.15, "turning at Bluetooth's pace: at rest after about 0.12 s (\(tm.transportRest))")
+let playOn = tm.resumeTransport(now: tStart.addingTimeInterval(0.2))
 check(cmds(playOn) == [Hub.buttonDown, Hub.buttonUp] && mfButton(playOn) == 15 && !tm.transportResumePending,
       "wheel at rest: Play Forward (Mf 15)")
 tm.resolvePlaying = nil  // the timecode hasn't caught up yet: we know it plays
@@ -265,10 +266,12 @@ check(trimPair?.first == ["Trim", "Selection Mode"] && trimPair?.second == ["Tri
 check(ResolveMenus.toggle("trim", in: [["File", "Save"]]) == nil, "not in the menus: nothing")
 var mt = Mapper()
 let mtp = Profile(app: "DaVinci Resolve", layouts: ["default": Layout(controls: [
-    "button 5": Assignment(type: .menuToggle, menuPath: ["Workspace", "Switch to Page", "Color"], menuPath2: ["Workspace", "Switch to Page", "Edit"])])])
+    "button 5": Assignment(type: .pageToggle), "button 6": Assignment(type: .trimToggle)])])
 for pressed in [true, false, true, false, true] { _ = mt.handle(.button(5, pressed: pressed), profile: mtp, mode: nil, controls: nil) }
-let toggleGuesses: [String] = mt.menuToggles.compactMap { $0.guess.last }
-check(toggleGuesses == ["Color", "Edit", "Color"], "toggle alternates, presses only: \(toggleGuesses)")
+_ = mt.handle(.button(6, pressed: true), profile: mtp, mode: nil, controls: nil)
+let toggleSides: [String] = mt.menuToggles.map { "\($0.which) \($0.firstNext)" }
+check(toggleSides == ["pages true", "pages false", "pages true", "trim true"], "toggles alternate, each its own: \(toggleSides)")
+check(ResolveMenus.keys("pages").first.code == 22 && ResolveMenus.keys("trim").second.code == 17, "fallback keys: Shift-6 Color, T Trim")
 
 // Resolve pages: labels split into columns, and switching to an action's page before sending it
 for (line, want) in [("  Sizing    Primary      Log    ", ["Sizing", "Primary", "Log"]),

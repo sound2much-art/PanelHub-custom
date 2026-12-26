@@ -283,7 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// The transport wheel moved: its own timecode changes aren't playback; play on once it rests.
     private func transportMoved(_ link: AppLink?) {
-        playState.jogging(until: ProcessInfo.processInfo.systemUptime + Mapper.transportPause + 0.1)
+        playState.jogging(until: ProcessInfo.processInfo.systemUptime + mapper.transportRest + 0.1)
         BallRecorder.log("jog", "resume pending=\(mapper.transportResumePending)")
         guard mapper.transportResumePending else { return }
         resumeLink = link
@@ -294,7 +294,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         resumeCheck?.cancel()
         let w = DispatchWorkItem { [weak self] in self?.resumeIfRested() }
         resumeCheck = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + Mapper.transportPause + 0.01, execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + mapper.transportRest, execute: w)
     }
 
     private func resumeIfRested() {
@@ -306,6 +306,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         BallRecorder.log("resume", "")
         frames.forEach { resumeLink?.send($0) }
         takeTransportPresses()
+    }
+
+    /// Custom build: Resolve's menu bar, read once (it's long), again for a new Resolve, and at most every 30 s
+    /// while a toggle's items aren't there.
+    private var resolveMenus: (pid: pid_t, at: Date, items: [[String]])?
+    private func resolveMenuPair(_ which: String, _ app: NSRunningApplication) -> (first: [String], second: [String])? {
+        if let c = resolveMenus, c.pid == app.processIdentifier {
+            if let pair = ResolveMenus.toggle(which, in: c.items) { return pair }
+            if Date().timeIntervalSince(c.at) < 30 { return nil }
+        }
+        let items = AppMenus.read(app)
+        resolveMenus = (app.processIdentifier, Date(), items)
+        return ResolveMenus.toggle(which, in: items)
     }
 
     // MARK: Custom build: colour balls to Resolve, a count at a time (BallPacer)
@@ -553,18 +566,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.menuPresses.forEach { AppMenus.press($0, in: running) }
         }
         m.menuPresses = []
-        // Custom build: toggles go to the side that isn't ticked in the app's menu; with no ticks, by count
-        if !m.menuToggles.isEmpty, let name = app,
-           let running = AppMenus.running(profiles[name] ?? Profile(app: name, layouts: [:])) {
-            for t in m.menuToggles {
-                let firstOn: Bool? = AppMenus.marked(t.first, in: running)
-                let secondOn: Bool? = AppMenus.marked(t.second, in: running)
-                let target: [String]
-                if firstOn == true, secondOn != true { target = t.second }
-                else if secondOn == true, firstOn != true { target = t.first }
-                else { target = t.guess }
-                AppMenus.press(target, in: running)
-                m.menuToggled[t.key] = target == t.first
+        // Custom build: Color / Edit page and Selection / Trim toggles in Resolve. Its menu items, found by title, go
+        // to the side that isn't ticked (by count when neither is); without the menu items, Resolve's default keys.
+        for t in m.menuToggles {
+            let resolve = AppMenus.running(profiles["DaVinci Resolve"] ?? Profile(app: "DaVinci Resolve", layouts: [:]))
+            if let r = resolve, let pair = resolveMenuPair(t.which, r) {
+                let firstOn: Bool? = AppMenus.marked(pair.first, in: r)
+                let secondOn: Bool? = AppMenus.marked(pair.second, in: r)
+                let toFirst: Bool
+                if firstOn == true, secondOn != true { toFirst = false }
+                else if secondOn == true, firstOn != true { toFirst = true }
+                else { toFirst = t.firstNext }
+                m.menuToggled[t.key] = toFirst
+                if AppMenus.press(toFirst ? pair.first : pair.second, in: r) { continue }
+                let keys = ResolveMenus.keys(t.which)  // the menu item didn't take the press
+                let s = toFirst ? keys.first : keys.second
+                KeySender.post(KeyPress(shortcut: s, down: true))
+                KeySender.post(KeyPress(shortcut: s, down: false))
+            } else {
+                let keys = ResolveMenus.keys(t.which)
+                let s = t.firstNext ? keys.first : keys.second
+                KeySender.post(KeyPress(shortcut: s, down: true))
+                KeySender.post(KeyPress(shortcut: s, down: false))
             }
         }
         m.menuToggles = []

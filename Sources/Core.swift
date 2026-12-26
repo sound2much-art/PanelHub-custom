@@ -351,7 +351,7 @@ struct Assignment: Codable, Equatable {
         screenDrag, screenClick,   // custom build: drag / click a spot in the app's window (Warp Engine style)
         hdrExposure, hdrZones,     // custom build: Resolve's HDR palette, an exposure on a knob / the zones shown
         mouseScroll,               // custom build: a ring or knob scrolls like a mouse wheel
-        menuToggle }               // custom build: each press picks the other of two menu commands
+        pageToggle, trimToggle }   // custom build: Resolve: Color / Edit page, Selection / Trim mode, each press the other
     var type: Kind
     var id: String?             // hex Tangent ID for parameter/reset/action/menu/mode; streamDeck: the MCP Deck action's ID
     var ball: Int?              // resetBall / resetRing: resets what ball n (X, Y) or ring n is assigned to; speed: wheel n, nil = all
@@ -386,7 +386,6 @@ struct Assignment: Codable, Equatable {
                                 // toggle = on / off with each press (back to bank 1)
                                 // (pointer's `ball` = the wheel that becomes the mouse, nil = Gain;
                                 //  sensitivity / acceleration = pointer speed / curve; invert = scroll direction)
-    var menuPath2: [String]?    // menuToggle: the second menu item (`menuPath` is the first)
 
     var tangentID: UInt32? { id.flatMap { UInt32(hex: $0) } }
 }
@@ -397,13 +396,23 @@ struct Shortcut: Codable, Equatable {
     static let none: UInt16 = 0xFFFF  // placeholder: a knob with only its counter-clockwise key set
 }
 
-/// Custom build: a menuToggle press. `guess` is the side the bridge would pick by counting presses; App picks
-/// by the app's own tick marks when its menu shows them.
-struct MenuToggle: Equatable { var first: [String]; var second: [String]; var guess: [String]; var key: String }
+/// Custom build: a pageToggle / trimToggle press. `which` is "pages" or "trim" (ResolveMenus.toggle); `firstNext`:
+/// the side counting presses would pick (Color, Selection). App goes by Resolve's own tick marks when it shows them.
+struct MenuToggle: Equatable { var which: String; var firstNext: Bool; var key: String }
 
 enum ResolveMenus {
     /// Custom build: Resolve's menu items for the toggle presets, found by title in its menu bar (`read`):
     /// "pages" = Color and Edit under a menu with "Page" in its name, "trim" = Selection Mode and Trim Edit Mode.
+    /// Keyboard shortcuts for when the menus don't have them (Resolve's defaults: Shift-6 Color, Shift-4 Edit,
+    /// A Selection, T Trim; Mac key codes).
+    static func keys(_ which: String) -> (first: Shortcut, second: Shortcut) {
+        let shift: UInt = 1 << 17
+        if which == "pages" {
+            return (Shortcut(code: 22, mods: shift, label: "⇧6"), Shortcut(code: 21, mods: shift, label: "⇧4"))
+        }
+        return (Shortcut(code: 0, mods: 0, label: "A"), Shortcut(code: 17, mods: 0, label: "T"))
+    }
+
     static func toggle(_ which: String, in menus: [[String]]) -> (first: [String], second: [String])? {
         func leaf(_ match: (String) -> Bool, under parent: ((String) -> Bool)? = nil) -> [String]? {
             menus.first { p in
@@ -864,7 +873,7 @@ struct Mapper {
     /// Keys to press or release in the front app, from the last handle() calls; the caller sends and clears them.
     var keyPresses: [KeyPress] = []
     var menuPresses: [[String]] = []   // menu bar items for the app to press (App does it, through Accessibility)
-    var menuToggles: [MenuToggle] = []  // custom build: menuToggle presses (App picks the side and presses it)
+    var menuToggles: [MenuToggle] = []  // custom build: pageToggle / trimToggle presses (App picks the side)
     var menuToggled: [String: Bool] = [:]  // custom build: per control, true = the first side is on (next: second)
     var streamDeckPresses: [Assignment] = []   // MCP Deck actions to fire (App does it, through StreamDeckMCP)
     /// Bank each panel's knobs, buttons and balls are on ("micro knobs", "kb1 knobs", "tk2 balls"), 1 if not set;
@@ -1120,19 +1129,23 @@ struct Mapper {
     private var hdrLastMove = Date.distantPast
     /// Custom build (custom.21): Resolve ignores the transport wheel while it plays. When it plays (App sets
     /// resolvePlaying from PlayWatch), a turn of the wheel presses Stop, jogs, and once the wheel rests for
-    /// transportPause, App calls resumeTransport to play on the same way from where the wheel left it.
+    /// transportRest, App calls resumeTransport to play on the same way from where the wheel left it.
     var resolvePlaying: Int?
     /// Play Reverse / Stop / Play (Mf 13, 14, 15) pressed through this mapper; App reads and clears them.
     var transportPresses: [Int] = []
     private(set) var transportLastMove = Date.distantPast
     private var transportResume: Int?
     private var resumed: (at: Date, direction: Int)?
-    static let transportPause = 0.3
+    /// Usual time between the wheel's reports in this turn (smoothed); the wheel is at rest after a few of them
+    /// go by with none (custom.24, nana: play on as soon as possible): 0.1 s on USB or turning fast, up to 0.3 s
+    /// when turning slowly (Bluetooth sends about every 45 ms).
+    private var transportGap = 0.045
+    var transportRest: Double { min(0.3, max(0.1, transportGap * 2.5)) }
     var transportResumePending: Bool { transportResume != nil }
 
     /// Play on after the wheel stopped (Mf 15 forward, Mf 13 reverse), if a turn stopped playback.
     mutating func resumeTransport(now: Date) -> [Data] {
-        guard let d = transportResume, now.timeIntervalSince(transportLastMove) >= Self.transportPause else { return [] }
+        guard let d = transportResume, now.timeIntervalSince(transportLastMove) >= transportRest - 0.002 else { return [] }
         transportResume = nil
         resumed = (now, d)
         transportPresses.append(d > 0 ? ResolveNav.mfPlay : ResolveNav.mfPlayReverse)
@@ -1393,11 +1406,11 @@ struct Mapper {
                 else { wheelSpeed[w] = pressed ? a.speed ?? Self.wheelSpeedDefault : nil }
                 return []
             }
-            if a.type == .menuToggle {  // custom build
-                if pressed, let first = a.menuPath, let second = a.menuPath2 {
+            if a.type == .pageToggle || a.type == .trimToggle {  // custom build
+                if pressed {
                     let key = "button \(index)"
                     let firstOn = menuToggled[key] ?? false
-                    menuToggles.append(MenuToggle(first: first, second: second, guess: firstOn ? second : first, key: key))
+                    menuToggles.append(MenuToggle(which: a.type == .pageToggle ? "pages" : "trim", firstNext: !firstOn, key: key))
                     menuToggled[key] = !firstOn
                 }
                 return []
@@ -1521,7 +1534,10 @@ struct Mapper {
                 // Custom build: the transport wheel while Resolve plays (see resolvePlaying)
                 var stop: [Data] = []
                 if a.panel == "mf", n == ResolveNav.mfTransport {
-                    if eventTime.timeIntervalSince(transportLastMove) > Self.transportPause, transportResume == nil {
+                    let gap = eventTime.timeIntervalSince(transportLastMove)
+                    if transportResume == nil { transportGap = 0.045 }  // a new turn
+                    else if gap < 0.3 { transportGap = transportGap * 0.6 + gap * 0.4 }
+                    if transportResume == nil {
                         // just played on by us: Resolve's timecode hasn't shown it yet
                         let ours = resumed.flatMap { eventTime.timeIntervalSince($0.at) < 1 ? $0.direction : nil }
                         if let d = resolvePlaying ?? ours {
