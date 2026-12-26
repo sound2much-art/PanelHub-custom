@@ -23,19 +23,30 @@ if [ "${1:-}" = "icon" ]; then
 fi
 
 mkdir -p build
-swiftc -O Sources/Core.swift Sources/Element.swift tests/main.swift -o build/tests
+# Custom build (nana: the install took too long): the tests and the app compile at the same time, and install
+# builds only for this Mac's chip. Plain build and dmg stay universal (Apple Silicon and Intel).
+ARCHS=(arm64 x86_64)
+if [ "${1:-}" = "install" ]; then ARCHS=($(uname -m)); fi
+swiftc -O Sources/Core.swift Sources/Element.swift tests/main.swift -o build/tests &
+JOBS=($!)
+for arch in $ARCHS; do
+  swiftc -O -parse-as-library -target $arch-apple-macos13.0 Sources/*.swift -o build/PanelHub-$arch &
+  JOBS+=($!)
+done
+for arch in $ARCHS; do clang -O2 -target $arch-apple-macos13.0 Helpers/TangentHub.c -o build/TangentHub-$arch; done
+for job in $JOBS; do wait $job; done  # stops here if a compile failed
 ./build/tests
 
 APP="build/Panel Hub Custom.app"  # custom build: its own app, next to the official one
 /bin/rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-# Universal: one binary for Apple Silicon and Intel Macs.
-for arch in arm64 x86_64; do
-  swiftc -O -parse-as-library -target $arch-apple-macos13.0 Sources/*.swift -o build/PanelHub-$arch
-  clang -O2 -target $arch-apple-macos13.0 Helpers/TangentHub.c -o build/TangentHub-$arch
-done
-lipo -create build/PanelHub-arm64 build/PanelHub-x86_64 -output "$APP/Contents/MacOS/PanelHubCustom"
-lipo -create build/TangentHub-arm64 build/TangentHub-x86_64 -output "$APP/Contents/MacOS/TangentHub"
+if (( $#ARCHS == 1 )); then
+  cp build/PanelHub-$ARCHS "$APP/Contents/MacOS/PanelHubCustom"
+  cp build/TangentHub-$ARCHS "$APP/Contents/MacOS/TangentHub"
+else
+  lipo -create build/PanelHub-${^ARCHS} -output "$APP/Contents/MacOS/PanelHubCustom"
+  lipo -create build/TangentHub-${^ARCHS} -output "$APP/Contents/MacOS/TangentHub"
+fi
 cp Info.plist "$APP/Contents/Info.plist"
 # the Stream Deck plugin's version, so the menu knows when the installed one is older
 /usr/libexec/PlistBuddy -c "Add :PanelHubStreamDeckVersion string $(plutil -extract Version raw -o - StreamDeck/fr.oz-color.panelhub.sdPlugin/manifest.json)" "$APP/Contents/Info.plist"

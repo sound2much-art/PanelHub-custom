@@ -212,3 +212,6 @@ Conflicts, if any, are in the files above; keep both sides. Then bump the `-cust
 
 Quit Panel Hub Custom, delete `/Applications/Panel Hub Custom.app` and, if wanted,
 `~/Library/Application Support/Panel Hub Custom`. The official Panel Hub was never changed.
+- build.sh (26 Dec 2026, nana: the install takes too long): the tests and the app compile at the same time, and
+  `build.sh install` builds only for the Mac's own chip (was three compiles one after another: tests, Apple
+  Silicon, Intel). Plain build and dmg stay universal.
