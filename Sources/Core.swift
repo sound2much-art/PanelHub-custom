@@ -484,7 +484,6 @@ struct ReportCadence {
     var delay: Double { min(0.15, mean + 2.5 * dev + 0.004) }
 }
 
-/// Custom build: ball counts for an Element encoder (Resolve's colour wheels), to be paced.
 /// Custom build (custom.21): whether Resolve plays, and which way, from the timecode it writes on the Mf panel's
 /// display (Tangent gives no play state). Playing = the timecode keeps changing the same way at its usual rhythm.
 struct PlayWatch {
@@ -528,6 +527,7 @@ struct PlayWatch {
     }
 }
 
+/// Custom build: ball counts for an Element encoder (Resolve's colour wheels), to be paced.
 struct PacedCount: Equatable {
     var panel: UInt32, encoder: UInt32, amount: Double
 }

@@ -257,7 +257,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
               PlayWatch.position(text) != nil else { return }
         let t = ProcessInfo.processInfo.systemUptime
         playWatch.timecode(text, at: t)
-        BallRecorder.log("tc", "\(display) \(line) |\(text)| playing=\(playWatch.direction(at: t).map(String.init) ?? "no")")
+        let playing: String = playWatch.direction(at: t).map { "\($0)" } ?? "no"
+        BallRecorder.log("tc", "\(display) \(line) |\(text)| playing=\(playing)")
     }
 
     /// The transport wheel moved: its own timecode changes aren't playback; play on once it rests.
