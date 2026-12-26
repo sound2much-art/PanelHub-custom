@@ -135,8 +135,6 @@ enum ResolveNav {
     /// Mf keys 0-11 follow the Mf's menu: Mf 12 selects Menu A (frames, keyframes), Mf 18 Menu B (nodes, stills).
     /// Found by probing Resolve 2026-12-01. Selecting the menu it's already on does nothing.
     static let mfMenuA = 12, mfMenuB = 18
-    /// Custom build: Mf 13 Play Reverse, 14 Stop, 15 Play Forward; Mf encoder 2 is the transport wheel.
-    static let mfStop = 14, mfTransport = 2
 
     static func press(_ n: Int, on panel: String = "bt") -> [Data] {
         guard let id = Hub.panelID(panel) else { return [] }
@@ -993,9 +991,6 @@ struct Mapper {
     /// A pause this long ends an HDR knob turn: the next turn banks to its zone's end again.
     static let hdrGesture = 3.0
     private var hdrLastMove = Date.distantPast
-    /// Custom build: when the transport wheel last moved, and the pause that starts a new turn of it.
-    private var transportLastMove = Date.distantPast
-    static let transportPause = 0.3
     /// Time of the event being handled (handle's `now`), for run().
     private var eventTime = Date()
     static let hdrZoneNames = ["Black", "Dark", "Shadow", "Light", "Highlight", "Specular", "Global"]
@@ -1364,21 +1359,11 @@ struct Mapper {
                     paced.append(PacedCount(panel: p, encoder: UInt32(n), amount: amount))
                     return pageSwitch(for: a)
                 }
-                // Custom build: Resolve ignores the transport wheel while it plays (nana, 26 Dec 2026). A new turn
-                // of it presses Stop first, so the wheel takes over from playback like a jog wheel. Stop does
-                // nothing when Resolve is already stopped; Panel Hub can't see whether it plays.
-                var stop: [Data] = []
-                if a.panel == "mf", n == ResolveNav.mfTransport {
-                    if eventTime.timeIntervalSince(transportLastMove) > Self.transportPause {
-                        stop = ResolveNav.press(ResolveNav.mfStop, on: "mf")
-                    }
-                    transportLastMove = eventTime
-                }
                 let key = "\(p)/\(n)"
                 let total = (elementRemainder[key] ?? 0) + amount
                 let whole = total.rounded(.towardZero)
                 elementRemainder[key] = total - whole
-                return stop + (whole == 0 ? [] : pageSwitch(for: a) + [Hub.frame(Hub.encoderChange, [.u32(p), .u32(UInt32(n)), .f32(Float(whole))])])
+                return whole == 0 ? [] : pageSwitch(for: a) + [Hub.frame(Hub.encoderChange, [.u32(p), .u32(UInt32(n)), .f32(Float(whole))])]
             }
             guard let id = a.tangentID else { return [] }
             switch a.type {
