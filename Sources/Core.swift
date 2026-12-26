@@ -135,6 +135,8 @@ enum ResolveNav {
     /// Mf keys 0-11 follow the Mf's menu: Mf 12 selects Menu A (frames, keyframes), Mf 18 Menu B (nodes, stills).
     /// Found by probing Resolve 2026-12-01. Selecting the menu it's already on does nothing.
     static let mfMenuA = 12, mfMenuB = 18
+    /// Custom build: Mf 13 Play Reverse, 14 Stop, 15 Play Forward; Mf encoder 2 is the transport wheel.
+    static let mfPlayReverse = 13, mfStop = 14, mfPlay = 15, mfTransport = 2
 
     static func press(_ n: Int, on panel: String = "bt") -> [Data] {
         guard let id = Hub.panelID(panel) else { return [] }
@@ -483,6 +485,49 @@ struct ReportCadence {
 }
 
 /// Custom build: ball counts for an Element encoder (Resolve's colour wheels), to be paced.
+/// Custom build (custom.21): whether Resolve plays, and which way, from the timecode it writes on the Mf panel's
+/// display (Tangent gives no play state). Playing = the timecode keeps changing the same way at its usual rhythm.
+struct PlayWatch {
+    private var last: Int?
+    private var changes: [(at: Double, step: Int)] = []
+    /// Timecode changes before this time are the transport wheel's own (jogging), not playback.
+    var ignoreUntil = -Double.infinity
+
+    /// "01:00:12:05" (or with ";" for drop frame) as a number that rises with time; nil if the text has none.
+    static func position(_ text: String) -> Int? {
+        let c = Array(text)
+        guard c.count >= 11 else { return nil }
+        for i in 0...(c.count - 11) {
+            let digits = [0, 1, 3, 4, 6, 7, 9, 10].map { c[i + $0] }
+            guard digits.allSatisfy(\.isASCII), digits.allSatisfy(\.isNumber),
+                  [2, 5, 8].allSatisfy({ c[i + $0] == ":" || c[i + $0] == ";" }) else { continue }
+            let n: [Int] = digits.compactMap { $0.wholeNumberValue }
+            let hours: Int = n[0] * 10 + n[1], minutes: Int = n[2] * 10 + n[3]
+            let seconds: Int = n[4] * 10 + n[5], frames: Int = n[6] * 10 + n[7]
+            return (hours * 60 + minutes) * 6000 + seconds * 100 + frames
+        }
+        return nil
+    }
+
+    mutating func timecode(_ text: String, at t: Double) {
+        guard let v = Self.position(text) else { return }
+        defer { last = v }
+        guard let l = last, v != l else { return }
+        if t < ignoreUntil { changes = []; return }
+        changes.append((t, v > l ? 1 : -1))
+        changes.removeAll { t - $0.at > 2.5 }
+    }
+
+    /// +1 playing forward, -1 in reverse, nil stopped (or unknown).
+    func direction(at t: Double) -> Int? {
+        guard changes.count >= 2, let newest = changes.last else { return nil }
+        let gaps = zip(changes.dropFirst(), changes).map { $0.at - $1.at }.sorted()
+        guard t - newest.at < max(0.15, gaps[gaps.count / 2] * 2.5) else { return nil }
+        guard changes.suffix(3).allSatisfy({ $0.step == newest.step }) else { return nil }
+        return newest.step
+    }
+}
+
 struct PacedCount: Equatable {
     var panel: UInt32, encoder: UInt32, amount: Double
 }
@@ -991,6 +1036,23 @@ struct Mapper {
     /// A pause this long ends an HDR knob turn: the next turn banks to its zone's end again.
     static let hdrGesture = 3.0
     private var hdrLastMove = Date.distantPast
+    /// Custom build (custom.21): Resolve ignores the transport wheel while it plays. When it plays (App sets
+    /// resolvePlaying from PlayWatch), a turn of the wheel presses Stop, jogs, and once the wheel rests for
+    /// transportPause, App calls resumeTransport to play on the same way from where the wheel left it.
+    var resolvePlaying: Int?
+    private(set) var transportLastMove = Date.distantPast
+    private var transportResume: Int?
+    private var resumed: (at: Date, direction: Int)?
+    static let transportPause = 0.3
+    var transportResumePending: Bool { transportResume != nil }
+
+    /// Play on after the wheel stopped (Mf 15 forward, Mf 13 reverse), if a turn stopped playback.
+    mutating func resumeTransport(now: Date) -> [Data] {
+        guard let d = transportResume, now.timeIntervalSince(transportLastMove) >= Self.transportPause else { return [] }
+        transportResume = nil
+        resumed = (now, d)
+        return ResolveNav.press(d > 0 ? ResolveNav.mfPlay : ResolveNav.mfPlayReverse, on: "mf")
+    }
     /// Time of the event being handled (handle's `now`), for run().
     private var eventTime = Date()
     static let hdrZoneNames = ["Black", "Dark", "Shadow", "Light", "Highlight", "Specular", "Global"]
@@ -1359,11 +1421,25 @@ struct Mapper {
                     paced.append(PacedCount(panel: p, encoder: UInt32(n), amount: amount))
                     return pageSwitch(for: a)
                 }
+                // Custom build: the transport wheel while Resolve plays (see resolvePlaying)
+                var stop: [Data] = []
+                if a.panel == "mf", n == ResolveNav.mfTransport {
+                    if eventTime.timeIntervalSince(transportLastMove) > Self.transportPause, transportResume == nil {
+                        // just played on by us: Resolve's timecode hasn't shown it yet
+                        let ours = resumed.flatMap { eventTime.timeIntervalSince($0.at) < 1 ? $0.direction : nil }
+                        if let d = resolvePlaying ?? ours {
+                            stop = ResolveNav.press(ResolveNav.mfStop, on: "mf")
+                            transportResume = d
+                        }
+                    }
+                    resumed = nil
+                    transportLastMove = eventTime
+                }
                 let key = "\(p)/\(n)"
                 let total = (elementRemainder[key] ?? 0) + amount
                 let whole = total.rounded(.towardZero)
                 elementRemainder[key] = total - whole
-                return whole == 0 ? [] : pageSwitch(for: a) + [Hub.frame(Hub.encoderChange, [.u32(p), .u32(UInt32(n)), .f32(Float(whole))])]
+                return stop + (whole == 0 ? [] : pageSwitch(for: a) + [Hub.frame(Hub.encoderChange, [.u32(p), .u32(UInt32(n)), .f32(Float(whole))])])
             }
             guard let id = a.tangentID else { return [] }
             switch a.type {

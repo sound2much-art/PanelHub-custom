@@ -21,7 +21,8 @@ enum BallRecorder {
         lines.append("# columns: t (s since start), kind, fields. hid = ball report 5 as it arrived (raw int32: ball 0 x y ring, ball 1 ..., ball 2 ...);"
                      + " ev = decoded event; add = Mouse ball move given to the pointer (points, after acceleration) with the replay delay;"
                      + " tick = pointer timer step (replay time behind now, dx, dy); move = pointer posted (read-back, our aim, target);"
-                     + " out = colour ball count sent to the app (panel, encoder, count)")
+                     + " out = colour ball count sent to the app (panel, encoder, count);"
+                     + " tc = timecode Resolve wrote on the Mf display (display, line, text, playing); jog = transport wheel moved; resume = played on")
         start = ProcessInfo.processInfo.systemUptime
         active = true
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { finish() }

@@ -228,7 +228,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let t else { panel.leds = 0; touchMapper(e, nil, element: false); return }
         mapper.resolvePage = elementMapper.resolvePage
         mapper.paceBalls = true
-        for msg in mapper.handle(e, profile: t.profile, mode: t.link?.mode, controls: t.link?.controls) { t.link?.send(msg) }
+        let now = Date()
+        mapper.resolvePlaying = playWatch.direction(at: ProcessInfo.processInfo.systemUptime)  // custom build
+        for msg in mapper.handle(e, profile: t.profile, mode: t.link?.mode, controls: t.link?.controls, now: now) { t.link?.send(msg) }
+        if mapper.transportLastMove == now { transportMoved(t.link) }
         if !mapper.paced.isEmpty { pace(mapper.paced, link: t.link); mapper.paced = [] }
         elementMapper.resolvePage = mapper.resolvePage
         touchMapper(e, t.profile.app, element: false)
@@ -239,6 +242,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sendKeys()
         panel.leds = mapper.leds(profile: t.profile, mode: t.link?.mode)
         showOverlay(e, t)
+    }
+
+    // MARK: Custom build: the transport wheel while Resolve plays (custom.21)
+    // Resolve ignores the wheel during playback. PlayWatch reads whether it plays from the timecode Resolve writes
+    // on the Mf display; the Mapper then stops playback for the turn, and after the wheel rests Resolve plays on.
+
+    private var playWatch = PlayWatch()
+    private weak var resumeLink: AppLink?
+    private var resumeCheck: DispatchWorkItem?
+
+    private func watchTimecode(_ link: AppLink, _ panelID: UInt32, _ display: Int, _ line: Int) {
+        guard panelID == Hub.panelID("mf"), let text = link.displays["\(panelID) \(display) \(line)"],
+              PlayWatch.position(text) != nil else { return }
+        let t = ProcessInfo.processInfo.systemUptime
+        playWatch.timecode(text, at: t)
+        BallRecorder.log("tc", "\(display) \(line) |\(text)| playing=\(playWatch.direction(at: t).map(String.init) ?? "no")")
+    }
+
+    /// The transport wheel moved: its own timecode changes aren't playback; play on once it rests.
+    private func transportMoved(_ link: AppLink?) {
+        playWatch.ignoreUntil = ProcessInfo.processInfo.systemUptime + Mapper.transportPause + 0.1
+        BallRecorder.log("jog", "resume pending=\(mapper.transportResumePending)")
+        guard mapper.transportResumePending else { return }
+        resumeLink = link
+        scheduleResume()
+    }
+
+    private func scheduleResume() {
+        resumeCheck?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.resumeIfRested() }
+        resumeCheck = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + Mapper.transportPause + 0.01, execute: w)
+    }
+
+    private func resumeIfRested() {
+        let frames = mapper.resumeTransport(now: Date())
+        guard !frames.isEmpty else {
+            if mapper.transportResumePending { scheduleResume() }  // still turning
+            return
+        }
+        BallRecorder.log("resume", "")
+        frames.forEach { resumeLink?.send($0) }
     }
 
     // MARK: Custom build: colour balls to Resolve, a count at a time (BallPacer)
@@ -292,6 +337,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func appWroteDisplay(_ link: AppLink, _ panelID: UInt32, _ display: Int, _ line: Int) {
+        watchTimecode(link, panelID, display, line)  // custom build
         guard element.active, link === activeLink, let p = ElementPanel(hubID: panelID) else { return }
         let u = ElementUnit(panel: p, unit: 1)
         let lines = elementLines(u, display: display)

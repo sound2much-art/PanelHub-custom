@@ -151,6 +151,13 @@ acceleration 2, upstream's tuned values).
   is fully busy.
 - custom.19 (transport wheel pressed Stop at the start of a turn) is taken out again in custom.20: nana wants
   playback to go on, with the wheel moving the playhead on top of it, not a Stop.
+- custom.21: the transport wheel while Resolve plays. Resolve ignores jog during playback (even from Blackmagic's
+  Speed Editor), so: PlayWatch reads whether Resolve plays, and which way, from the timecode Resolve writes on the
+  Mf display (changing steadily = playing). A turn while it plays presses Stop (Mf 14), jogs, and 0.3 s after the
+  wheel rests presses Play Forward (Mf 15) or Play Reverse (Mf 13): playback goes on from where the wheel left it.
+  Stopped: the wheel only jogs, as before. Play speed (J/L x2, x4) comes back as normal speed. The recorder logs
+  the timecode, jog and resume. Unverified on Resolve: Mf 14 = Stop, and that Resolve updates the Mf timecode
+  while it plays.
 
 ## Build and install on the Mac
 

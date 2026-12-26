@@ -189,6 +189,50 @@ ap.layouts["default"]?.controls["ring 2"]?.acceleration = 1
 let fast = Float(bitPattern: cmdAndFields(am.handle(.move(.ring(2), 4), profile: ap, mode: nil, controls: nil)[0]).1[2])
 check(fast == 4 * 8 * 4, "accelerated element encoder")
 
+// custom.21: whether Resolve plays, from the Mf display's timecode
+check(PlayWatch.position("  01:00:12:05  ") == 361205 && PlayWatch.position("00:59:59;29") == 359_929
+      && PlayWatch.position("Menu A") == nil, "timecode positions")
+var pw = PlayWatch()
+for i in 0..<6 { pw.timecode(String(format: "01:00:00:%02d", i), at: 10 + Double(i) * 0.04) }
+check(pw.direction(at: 10.22) == 1, "timecode rising every 40 ms: playing forward")
+check(pw.direction(at: 10.6) == nil, "timecode still for 0.4 s: stopped")
+var pwBack = PlayWatch()
+for i in 0..<4 { pwBack.timecode(String(format: "01:00:00:%02d", 20 - i), at: 10 + Double(i) * 0.04) }
+check(pwBack.direction(at: 10.13) == -1, "falling timecode: playing in reverse")
+var pwOne = PlayWatch()
+pwOne.timecode("01:00:00:00", at: 10); pwOne.timecode("01:00:05:00", at: 10.04)
+check(pwOne.direction(at: 10.05) == nil, "one jump (a click on the timeline): not playing")
+var pwJog = PlayWatch()
+pwJog.ignoreUntil = 11
+for i in 0..<6 { pwJog.timecode(String(format: "01:00:00:%02d", i), at: 10 + Double(i) * 0.04) }
+check(pwJog.direction(at: 10.22) == nil, "the wheel's own jog isn't playback")
+
+// Transport wheel while Resolve plays: Stop, jog, and play on the same way once the wheel rests
+func cmds(_ d: [Data]) -> [UInt32] { d.map { cmdAndFields($0).0 } }
+func mfButton(_ d: [Data]) -> UInt32? { d.first.map { cmdAndFields($0).1.last ?? 0 } }
+var tm = Mapper()
+let tStart = Date()
+tm.resolvePlaying = 1
+let playTurn = tm.handle(.move(.ring(2), 1), profile: ap, mode: nil, controls: nil, now: tStart)
+check(cmds(playTurn) == [Hub.buttonDown, Hub.buttonUp, Hub.encoderChange] && mfButton(playTurn) == 14,
+      "playing: Stop (Mf 14), then the jog")
+let sameTurn = tm.handle(.move(.ring(2), 1), profile: ap, mode: nil, controls: nil, now: tStart.addingTimeInterval(0.05))
+check(cmds(sameTurn) == [Hub.encoderChange] && tm.transportResumePending, "same turn: jog only, play on later")
+check(tm.resumeTransport(now: tStart.addingTimeInterval(0.2)).isEmpty, "wheel not at rest yet: no play")
+let playOn = tm.resumeTransport(now: tStart.addingTimeInterval(0.4))
+check(cmds(playOn) == [Hub.buttonDown, Hub.buttonUp] && mfButton(playOn) == 15 && !tm.transportResumePending,
+      "wheel at rest: Play Forward (Mf 15)")
+tm.resolvePlaying = nil  // the timecode hasn't caught up yet: we know it plays
+let againTurn = tm.handle(.move(.ring(2), 1), profile: ap, mode: nil, controls: nil, now: tStart.addingTimeInterval(0.9))
+check(mfButton(againTurn) == 14, "turned again right after playing on: Stop again")
+_ = tm.resumeTransport(now: tStart.addingTimeInterval(1.3))
+let stoppedTurn = tm.handle(.move(.ring(2), 1), profile: ap, mode: nil, controls: nil, now: tStart.addingTimeInterval(5))
+check(cmds(stoppedTurn) == [Hub.encoderChange] && !tm.transportResumePending, "stopped: just the jog, no Stop, no Play")
+tm.resolvePlaying = -1
+let reverseTurn = tm.handle(.move(.ring(2), 1), profile: ap, mode: nil, controls: nil, now: tStart.addingTimeInterval(10))
+check(mfButton(reverseTurn) == 14 && mfButton(tm.resumeTransport(now: tStart.addingTimeInterval(10.5))) == 13,
+      "playing in reverse: plays on in reverse (Mf 13)")
+
 // Resolve pages: labels split into columns, and switching to an action's page before sending it
 for (line, want) in [("  Sizing    Primary      Log    ", ["Sizing", "Primary", "Log"]),
                      ("   Node    Primary Adj          ", ["Node", "Primary Adj", ""]),
