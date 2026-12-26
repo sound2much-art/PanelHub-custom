@@ -207,32 +207,33 @@ pwJog.ignoreUntil = 11
 for i in 0..<6 { pwJog.timecode(String(format: "01:00:00:%02d", i), at: 10 + Double(i) * 0.04) }
 check(pwJog.direction(at: 10.22) == nil, "the wheel's own jog isn't playback")
 
-// Transport wheel while Resolve plays: Stop, jog, and play on the same way once the wheel rests
+// Transport wheel while Resolve plays: each step goes Stop, jog, Play the same way, with no wait (custom.25)
 func cmds(_ d: [Data]) -> [UInt32] { d.map { cmdAndFields($0).0 } }
 func mfButton(_ d: [Data]) -> UInt32? { d.first.map { cmdAndFields($0).1.last ?? 0 } }
+func lastButton(_ d: [Data]) -> UInt32? { d.last.map { cmdAndFields($0).1.last ?? 0 } }
+let stopJogPlay: [UInt32] = [Hub.buttonDown, Hub.buttonUp, Hub.encoderChange, Hub.buttonDown, Hub.buttonUp]
 var tm = Mapper()
 let tStart = Date()
 tm.resolvePlaying = 1
 let playTurn = tm.handle(.move(.ring(2), 1), profile: ap, mode: nil, controls: nil, now: tStart)
-check(cmds(playTurn) == [Hub.buttonDown, Hub.buttonUp, Hub.encoderChange] && mfButton(playTurn) == 14,
-      "playing: Stop (Mf 14), then the jog")
+check(cmds(playTurn) == stopJogPlay && mfButton(playTurn) == 14 && lastButton(playTurn) == 15,
+      "playing: Stop (Mf 14), the jog, Play (Mf 15) at once")
+tm.resolvePlaying = nil  // the timecode of our own jog isn't read as playback: the turn keeps its state
 let sameTurn = tm.handle(.move(.ring(2), 1), profile: ap, mode: nil, controls: nil, now: tStart.addingTimeInterval(0.05))
-check(cmds(sameTurn) == [Hub.encoderChange] && tm.transportResumePending, "same turn: jog only, play on later")
-check(tm.resumeTransport(now: tStart.addingTimeInterval(0.1)).isEmpty, "wheel not at rest yet: no play")
-check(tm.transportRest < 0.15, "turning at Bluetooth's pace: at rest after about 0.12 s (\(tm.transportRest))")
-let playOn = tm.resumeTransport(now: tStart.addingTimeInterval(0.2))
-check(cmds(playOn) == [Hub.buttonDown, Hub.buttonUp] && mfButton(playOn) == 15 && !tm.transportResumePending,
-      "wheel at rest: Play Forward (Mf 15)")
-tm.resolvePlaying = nil  // the timecode hasn't caught up yet: we know it plays
+check(cmds(sameTurn) == stopJogPlay, "same turn: every step plays on")
 let againTurn = tm.handle(.move(.ring(2), 1), profile: ap, mode: nil, controls: nil, now: tStart.addingTimeInterval(0.9))
-check(mfButton(againTurn) == 14, "turned again right after playing on: Stop again")
-_ = tm.resumeTransport(now: tStart.addingTimeInterval(1.3))
+check(lastButton(againTurn) == 15, "a new turn right after: we know it plays")
 let stoppedTurn = tm.handle(.move(.ring(2), 1), profile: ap, mode: nil, controls: nil, now: tStart.addingTimeInterval(5))
-check(cmds(stoppedTurn) == [Hub.encoderChange] && !tm.transportResumePending, "stopped: just the jog, no Stop, no Play")
+check(cmds(stoppedTurn) == [Hub.encoderChange], "stopped: just the jog, no Stop, no Play")
+tm.resolvePlaying = 1
+_ = tm.handle(.move(.ring(2), 1), profile: ap, mode: nil, controls: nil, now: tStart.addingTimeInterval(10))
+tm.resolvePlaying = nil
+tm.playStopped()  // Stop pressed (or K / Space) right after
+let afterStop = tm.handle(.move(.ring(2), 1), profile: ap, mode: nil, controls: nil, now: tStart.addingTimeInterval(10.5))
+check(cmds(afterStop) == [Hub.encoderChange], "stopped by hand right after: no Play")
 tm.resolvePlaying = -1
-let reverseTurn = tm.handle(.move(.ring(2), 1), profile: ap, mode: nil, controls: nil, now: tStart.addingTimeInterval(10))
-check(mfButton(reverseTurn) == 14 && mfButton(tm.resumeTransport(now: tStart.addingTimeInterval(10.5))) == 13,
-      "playing in reverse: plays on in reverse (Mf 13)")
+let reverseTurn = tm.handle(.move(.ring(2), 1), profile: ap, mode: nil, controls: nil, now: tStart.addingTimeInterval(20))
+check(mfButton(reverseTurn) == 14 && lastButton(reverseTurn) == 13, "playing in reverse: plays on in reverse (Mf 13)")
 check(tm.transportPresses.suffix(2) == [14, 13], "the mapper reports its Stop and Play: \(tm.transportPresses)")
 
 // custom.22: highlighted timecode (high bit set), and the play state from presses until the timecode shows playback

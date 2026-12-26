@@ -252,8 +252,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // Resolve plays on from there.
 
     private var playState = PlayState()
-    private weak var resumeLink: AppLink?
-    private var resumeCheck: DispatchWorkItem?
     private var keyWatch: Any?
 
     private func watchTimecode(_ link: AppLink, _ panelID: UInt32, _ display: Int, _ line: Int) {
@@ -277,35 +275,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self, !e.isARepeat, e.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
                   NSWorkspace.shared.frontmostApplication?.localizedName?.hasPrefix("DaVinci Resolve") == true else { return }
             self.playState.key(e.keyCode)
+            if self.playState.pressed == nil { self.mapper.playStopped() }
             BallRecorder.log("key", "\(e.keyCode)")
         }
     }
 
-    /// The transport wheel moved: its own timecode changes aren't playback; play on once it rests.
+    /// The transport wheel moved: its own timecode changes for a moment aren't playback.
     private func transportMoved(_ link: AppLink?) {
-        playState.jogging(until: ProcessInfo.processInfo.systemUptime + mapper.transportRest + 0.1)
-        BallRecorder.log("jog", "resume pending=\(mapper.transportResumePending)")
-        guard mapper.transportResumePending else { return }
-        resumeLink = link
-        scheduleResume()
-    }
-
-    private func scheduleResume() {
-        resumeCheck?.cancel()
-        let w = DispatchWorkItem { [weak self] in self?.resumeIfRested() }
-        resumeCheck = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + mapper.transportRest, execute: w)
-    }
-
-    private func resumeIfRested() {
-        let frames = mapper.resumeTransport(now: Date())
-        guard !frames.isEmpty else {
-            if mapper.transportResumePending { scheduleResume() }  // still turning
-            return
-        }
-        BallRecorder.log("resume", "")
-        frames.forEach { resumeLink?.send($0) }
-        takeTransportPresses()
+        playState.jogging(until: ProcessInfo.processInfo.systemUptime + 0.15)
+        BallRecorder.log("jog", "")
     }
 
     /// Custom build: Resolve's menu bar, read once (it's long), again for a new Resolve, and at most every 30 s

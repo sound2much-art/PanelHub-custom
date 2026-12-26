@@ -1127,30 +1127,22 @@ struct Mapper {
     /// A pause this long ends an HDR knob turn: the next turn banks to its zone's end again.
     static let hdrGesture = 3.0
     private var hdrLastMove = Date.distantPast
-    /// Custom build (custom.21): Resolve ignores the transport wheel while it plays. When it plays (App sets
-    /// resolvePlaying from PlayWatch), a turn of the wheel presses Stop, jogs, and once the wheel rests for
-    /// transportRest, App calls resumeTransport to play on the same way from where the wheel left it.
+    /// Custom build (custom.21, custom.25): Resolve ignores the transport wheel while it plays. When it plays (App
+    /// sets resolvePlaying from PlayState), each step of the wheel goes as Stop, the jog, then Play the same way at
+    /// once, so playback goes on from the new spot with no wait (nana: "no waiting, period").
     var resolvePlaying: Int?
     /// Play Reverse / Stop / Play (Mf 13, 14, 15) pressed through this mapper; App reads and clears them.
     var transportPresses: [Int] = []
     private(set) var transportLastMove = Date.distantPast
-    private var transportResume: Int?
+    /// Reports closer than this belong to one turn of the wheel, which keeps the play state it began with.
+    static let transportTurnGap = 0.3
+    /// The play state the turn began with (+1, -1, nil = stopped).
+    private var turnPlaying: Int?
+    /// Our own last Play, until Resolve's timecode shows it.
     private var resumed: (at: Date, direction: Int)?
-    /// Usual time between the wheel's reports in this turn (smoothed); the wheel is at rest after a few of them
-    /// go by with none (custom.24, nana: play on as soon as possible): 0.1 s on USB or turning fast, up to 0.3 s
-    /// when turning slowly (Bluetooth sends about every 45 ms).
-    private var transportGap = 0.045
-    var transportRest: Double { min(0.3, max(0.1, transportGap * 2.5)) }
-    var transportResumePending: Bool { transportResume != nil }
 
-    /// Play on after the wheel stopped (Mf 15 forward, Mf 13 reverse), if a turn stopped playback.
-    mutating func resumeTransport(now: Date) -> [Data] {
-        guard let d = transportResume, now.timeIntervalSince(transportLastMove) >= transportRest - 0.002 else { return [] }
-        transportResume = nil
-        resumed = (now, d)
-        transportPresses.append(d > 0 ? ResolveNav.mfPlay : ResolveNav.mfPlayReverse)
-        return ResolveNav.press(d > 0 ? ResolveNav.mfPlay : ResolveNav.mfPlayReverse, on: "mf")
-    }
+    /// Resolve stopped (a Stop press or key seen): a turn right after it doesn't play on.
+    mutating func playStopped() { resumed = nil; turnPlaying = nil }
     /// Time of the event being handled (handle's `now`), for run().
     private var eventTime = Date()
     static let hdrZoneNames = ["Black", "Dark", "Shadow", "Light", "Highlight", "Specular", "Global"]
@@ -1437,6 +1429,7 @@ struct Mapper {
                 } else { before = pageSwitch(for: a) }
                 if pressed, a.panel == "mf", [ResolveNav.mfPlayReverse, ResolveNav.mfStop, ResolveNav.mfPlay].contains(n) {
                     transportPresses.append(n)  // custom build: App keeps the play state it knows of
+                    if n == ResolveNav.mfStop { playStopped() }
                 }
                 return before + [Hub.frame(pressed ? Hub.buttonDown : Hub.buttonUp, [.u32(p), .u32(UInt32(n))])]
             }
@@ -1532,28 +1525,26 @@ struct Mapper {
                     return pageSwitch(for: a)
                 }
                 // Custom build: the transport wheel while Resolve plays (see resolvePlaying)
-                var stop: [Data] = []
-                if a.panel == "mf", n == ResolveNav.mfTransport {
-                    let gap = eventTime.timeIntervalSince(transportLastMove)
-                    if transportResume == nil { transportGap = 0.045 }  // a new turn
-                    else if gap < 0.3 { transportGap = transportGap * 0.6 + gap * 0.4 }
-                    if transportResume == nil {
-                        // just played on by us: Resolve's timecode hasn't shown it yet
+                let transport = a.panel == "mf" && n == ResolveNav.mfTransport
+                if transport {
+                    if eventTime.timeIntervalSince(transportLastMove) > Self.transportTurnGap {  // a new turn
+                        // just played on by us: Resolve's timecode may not show it yet
                         let ours = resumed.flatMap { eventTime.timeIntervalSince($0.at) < 1 ? $0.direction : nil }
-                        if let d = resolvePlaying ?? ours {
-                            stop = ResolveNav.press(ResolveNav.mfStop, on: "mf")
-                            transportResume = d
-                            transportPresses.append(ResolveNav.mfStop)
-                        }
+                        turnPlaying = resolvePlaying ?? ours
                     }
-                    resumed = nil
                     transportLastMove = eventTime
                 }
                 let key = "\(p)/\(n)"
                 let total = (elementRemainder[key] ?? 0) + amount
                 let whole = total.rounded(.towardZero)
                 elementRemainder[key] = total - whole
-                return stop + (whole == 0 ? [] : pageSwitch(for: a) + [Hub.frame(Hub.encoderChange, [.u32(p), .u32(UInt32(n)), .f32(Float(whole))])])
+                guard whole != 0 else { return [] }
+                let jog = pageSwitch(for: a) + [Hub.frame(Hub.encoderChange, [.u32(p), .u32(UInt32(n)), .f32(Float(whole))])]
+                guard transport, let d = turnPlaying else { return jog }
+                let play = d > 0 ? ResolveNav.mfPlay : ResolveNav.mfPlayReverse
+                transportPresses += [ResolveNav.mfStop, play]
+                resumed = (eventTime, d)
+                return ResolveNav.press(ResolveNav.mfStop, on: "mf") + jog + ResolveNav.press(play, on: "mf")
             }
             guard let id = a.tangentID else { return [] }
             switch a.type {

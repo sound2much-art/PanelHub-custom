@@ -170,7 +170,10 @@ acceleration 2, upstream's tuned values).
   side that isn't ticked is pressed (by count when neither is ticked). Without the menu items: Resolve's default
   keys (Shift-6 Color, Shift-4 Edit, A, T).
 - custom.24: the transport wheel plays on sooner after it stops (nana: "almost a second"): at rest after 2.5 times
-  its usual report gap in the turn, 0.1 to 0.3 s (was a fixed 0.3 s). "Stream Deck action" is no longer offered
+  its usual report gap in the turn, 0.1 to 0.3 s (was a fixed 0.3 s).
+- custom.25: no wait at all (nana: "no waiting for the jog, period"): while Resolve plays, every step of the wheel
+  goes as Stop, the jog, Play (same direction) in one go, so playback goes on the moment the wheel stops. A turn
+  (reports under 0.3 s apart) keeps the play state it began with; a Stop press or K / Space stopping it ends it. "Stream Deck action" is no longer offered
   in a button's Does menu (nana); a button that already has one keeps it.
 
 ## Build and install on the Mac
