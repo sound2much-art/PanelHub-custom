@@ -487,6 +487,9 @@ final class MapperModel: ObservableObject {
             let panel = AssignmentEditor.elementPanels.first { $0.0 == a.panel }?.1 ?? "Element"
             return "\(panel) \(a.number ?? 0)"
         case .menuItem: return a.menuPath?.last ?? "Menu command: not chosen"
+        case .menuToggle:  // custom build
+            guard let first = a.menuPath?.last, let second = a.menuPath2?.last else { return "Toggle: not chosen" }
+            return "\(first) / \(second)"
         case .streamDeck: return a.name ?? "Stream Deck action: not chosen"
         // Custom build: mouse
         case .click: return ["Left click", "Right click", "Middle click"][min(2, max(0, a.mouse ?? 0))]
@@ -1337,7 +1340,7 @@ struct AssignmentEditor: View {
     private var kinds: [(Assignment.Kind?, String)] {
         if model.profile?.keyboardOnly == true {
             return movement ? [(nil, "Nothing"), (.keys, "Keyboard keys")]
-                : [(nil, "Nothing"), (.keys, "Keyboard shortcut"), (.menuItem, "Menu command"), (.streamDeck, "Stream Deck action"), (.shift, "Shift"), (.fine, "Fine"), (.speed, "Wheel speed"), (.bank, "Mapping bank")] + Self.mouseKinds
+                : [(nil, "Nothing"), (.keys, "Keyboard shortcut"), (.menuItem, "Menu command"), (.menuToggle, "Toggle two menu commands"), (.streamDeck, "Stream Deck action"), (.shift, "Shift"), (.fine, "Fine"), (.speed, "Wheel speed"), (.bank, "Mapping bank")] + Self.mouseKinds
         }
         // Only what this app offers: kinds with an empty list are left out (Thomas: "hide empty ones").
         let c = model.controls, resolve = model.app == "DaVinci Resolve"
@@ -1358,7 +1361,7 @@ struct AssignmentEditor: View {
             if params { k.append((.reset, "Reset")) }
             if menus { k.append((.menu, "Menu, next item")) }
             if (c?.modes.count ?? 0) > 1 { k.append((.mode, "Switch app mode")) }
-            k += [(.keys, "Keyboard shortcut"), (.menuItem, "Menu command"), (.streamDeck, "Stream Deck action"), (.shift, "Shift"), (.fine, "Fine"), (.speed, "Wheel speed"), (.bank, "Mapping bank")] + Self.mouseKinds
+            k += [(.keys, "Keyboard shortcut"), (.menuItem, "Menu command"), (.menuToggle, "Toggle two menu commands"), (.streamDeck, "Stream Deck action"), (.shift, "Shift"), (.fine, "Fine"), (.speed, "Wheel speed"), (.bank, "Mapping bank")] + Self.mouseKinds
         }
         // What the control already does stays listed, even if the app's list isn't loaded right now.
         if let t = Self.group(model.assignment(control)?.type), !k.contains(where: { $0.0 == t }) {
@@ -1385,6 +1388,22 @@ struct AssignmentEditor: View {
 
     /// Reset a parameter / ball / ring share one entry in the Does menu.
     static func group(_ t: Assignment.Kind?) -> Assignment.Kind? { t == .resetBall || t == .resetRing ? .reset : t }
+
+    /// Custom build: a toggle preset found in Resolve's menu bar, or a note saying why not.
+    @State private var toggleNote: String?
+    private func setResolveToggle(_ which: String, _ a: Assignment) {
+        model.loadMenus()
+        guard let pair = ResolveMenus.toggle(which, in: model.appMenus) else {
+            toggleNote = model.appMenus.isEmpty ? "Open DaVinci Resolve first, then try again."
+                : "Not found in Resolve's menus: choose the two items above."
+            return
+        }
+        var b = a
+        b.menuPath = pair.first
+        b.menuPath2 = pair.second
+        model.set(b, for: control)
+        toggleNote = nil
+    }
 
     private var elementTitle: String {
         model.app == "DaVinci Resolve" ? "Resolve action" : movement ? "Element panel control" : "Element panel button"
@@ -1557,6 +1576,35 @@ struct AssignmentEditor: View {
             Text(list.isEmpty ? "In Stream Deck, turn on the MCP Deck (Preferences) and put actions on it. Then come back here."
                               : "Fires an action you put on Stream Deck's MCP Deck.")
                 .font(.caption).foregroundStyle(Theme.text2)
+        case .menuToggle:  // custom build: each press picks the other one
+            let menus = model.appMenus
+            let items = Dictionary(uniqueKeysWithValues: menus.enumerated().map { (UInt32($0.offset), $0.element.joined(separator: " › ")) })
+            ItemPicker(items: items, selected: menus.firstIndex { $0 == a.menuPath }.map(UInt32.init),
+                       savedName: a.menuPath?.joined(separator: " › "), placeholder: "First menu item") { i, _ in
+                var b = a; b.menuPath = menus[Int(i)]; model.set(b, for: control)
+            }
+            .onAppear { model.loadMenus() }
+            ItemPicker(items: items, selected: menus.firstIndex { $0 == a.menuPath2 }.map(UInt32.init),
+                       savedName: a.menuPath2?.joined(separator: " › "), placeholder: "Second menu item") { i, _ in
+                var b = a; b.menuPath2 = menus[Int(i)]; model.set(b, for: control)
+            }
+            if model.app == "DaVinci Resolve" {
+                HStack(spacing: 12) {
+                    Button("Color / Edit page") { setResolveToggle("pages", a) }
+                    Button("Selection / Trim mode") { setResolveToggle("trim", a) }
+                }
+                .buttonStyle(.link).font(.caption)
+            }
+            if let note = toggleNote { Text(note).font(.caption).foregroundStyle(.yellow) }
+            Text("Each press chooses the other one. If \(model.app) ticks the current one in its menu, the press follows that.")
+                .font(.caption).foregroundStyle(Theme.text2)
+            if !KeySender.allowed {
+                Button("Allow Panel Hub in Accessibility") {
+                    KeySender.askIfNeeded()
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+                }
+                .buttonStyle(.link).font(.caption)
+            }
         case .menuItem:
             let menus = model.appMenus
             ItemPicker(items: Dictionary(uniqueKeysWithValues: menus.enumerated().map { (UInt32($0.offset), $0.element.joined(separator: " › ")) }),

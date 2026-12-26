@@ -30,7 +30,18 @@ enum AppMenus {
     /// Presses the item at this path, even with its menus closed. False if it's gone or disabled.
     @discardableResult
     static func press(_ path: [String], in app: NSRunningApplication) -> Bool {
-        guard var e = element(AXUIElementCreateApplication(app.processIdentifier), kAXMenuBarAttribute) else { return false }
+        guard let e = item(path, in: app) else { return false }
+        return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success
+    }
+
+    /// Custom build: whether the item at this path has a tick mark (the app's current choice); nil if it's gone.
+    static func marked(_ path: [String], in app: NSRunningApplication) -> Bool? {
+        guard let e = item(path, in: app) else { return nil }
+        return !(string(e, kAXMenuItemMarkCharAttribute) ?? "").isEmpty
+    }
+
+    private static func item(_ path: [String], in app: NSRunningApplication) -> AXUIElement? {
+        guard var e = element(AXUIElementCreateApplication(app.processIdentifier), kAXMenuBarAttribute) else { return nil }
         for title in path {
             func find(_ in: AXUIElement) -> AXUIElement? {
                 for c in children(`in`) {
@@ -39,10 +50,10 @@ enum AppMenus {
                 }
                 return nil
             }
-            guard let next = find(e) else { return false }
+            guard let next = find(e) else { return nil }
             e = next
         }
-        return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success
+        return e
     }
 
     private static func value(_ e: AXUIElement, _ attr: String) -> CFTypeRef? {

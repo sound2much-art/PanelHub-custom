@@ -253,6 +253,23 @@ for i in 0..<6 { ps.timecode(String(format: "01:00:00:%02d", i), key: "mf 1 0", 
 check(ps.direction(at: 10.22) == 1, "timecode playing forward wins over the presses")
 check(ps.direction(at: 12) == nil, "timecode shown playback once: trusted, now stopped")
 
+// custom.23: a button toggles between two menu commands (Color / Edit page, Selection / Trim mode in Resolve)
+let resolveMenus: [[String]] = [["Edit", "Undo"], ["Trim", "Selection Mode"], ["Trim", "Trim Edit Mode"], ["Trim", "Dynamic Trim Mode"],
+                                ["Workspace", "Switch to Page", "Media"], ["Workspace", "Switch to Page", "Edit"],
+                                ["Workspace", "Switch to Page", "Color"], ["Color", "Nodes", "Add Serial"]]
+let pagesPair = ResolveMenus.toggle("pages", in: resolveMenus)
+let trimPair = ResolveMenus.toggle("trim", in: resolveMenus)
+check(pagesPair?.first == ["Workspace", "Switch to Page", "Color"] && pagesPair?.second == ["Workspace", "Switch to Page", "Edit"],
+      "Color / Edit page found: \(String(describing: pagesPair))")
+check(trimPair?.first == ["Trim", "Selection Mode"] && trimPair?.second == ["Trim", "Trim Edit Mode"], "Selection / Trim found")
+check(ResolveMenus.toggle("trim", in: [["File", "Save"]]) == nil, "not in the menus: nothing")
+var mt = Mapper()
+let mtp = Profile(app: "DaVinci Resolve", layouts: ["default": Layout(controls: [
+    "button 5": Assignment(type: .menuToggle, menuPath: ["Workspace", "Switch to Page", "Color"], menuPath2: ["Workspace", "Switch to Page", "Edit"])])])
+for pressed in [true, false, true, false, true] { _ = mt.handle(.button(5, pressed: pressed), profile: mtp, mode: nil, controls: nil) }
+let toggleGuesses: [String] = mt.menuToggles.compactMap { $0.guess.last }
+check(toggleGuesses == ["Color", "Edit", "Color"], "toggle alternates, presses only: \(toggleGuesses)")
+
 // Resolve pages: labels split into columns, and switching to an action's page before sending it
 for (line, want) in [("  Sizing    Primary      Log    ", ["Sizing", "Primary", "Log"]),
                      ("   Node    Primary Adj          ", ["Node", "Primary Adj", ""]),

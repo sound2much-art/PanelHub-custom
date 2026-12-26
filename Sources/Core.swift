@@ -350,7 +350,8 @@ struct Assignment: Codable, Equatable {
         click, modifier, pointer,  // custom build: mouse click, held modifier keys, ball as mouse pointer
         screenDrag, screenClick,   // custom build: drag / click a spot in the app's window (Warp Engine style)
         hdrExposure, hdrZones,     // custom build: Resolve's HDR palette, an exposure on a knob / the zones shown
-        mouseScroll }              // custom build: a ring or knob scrolls like a mouse wheel
+        mouseScroll,               // custom build: a ring or knob scrolls like a mouse wheel
+        menuToggle }               // custom build: each press picks the other of two menu commands
     var type: Kind
     var id: String?             // hex Tangent ID for parameter/reset/action/menu/mode; streamDeck: the MCP Deck action's ID
     var ball: Int?              // resetBall / resetRing: resets what ball n (X, Y) or ring n is assigned to; speed: wheel n, nil = all
@@ -385,6 +386,7 @@ struct Assignment: Codable, Equatable {
                                 // toggle = on / off with each press (back to bank 1)
                                 // (pointer's `ball` = the wheel that becomes the mouse, nil = Gain;
                                 //  sensitivity / acceleration = pointer speed / curve; invert = scroll direction)
+    var menuPath2: [String]?    // menuToggle: the second menu item (`menuPath` is the first)
 
     var tangentID: UInt32? { id.flatMap { UInt32(hex: $0) } }
 }
@@ -393,6 +395,33 @@ struct Assignment: Codable, Equatable {
 struct Shortcut: Codable, Equatable {
     var code: UInt16; var mods: UInt; var label: String
     static let none: UInt16 = 0xFFFF  // placeholder: a knob with only its counter-clockwise key set
+}
+
+/// Custom build: a menuToggle press. `guess` is the side the bridge would pick by counting presses; App picks
+/// by the app's own tick marks when its menu shows them.
+struct MenuToggle: Equatable { var first: [String]; var second: [String]; var guess: [String]; var key: String }
+
+enum ResolveMenus {
+    /// Custom build: Resolve's menu items for the toggle presets, found by title in its menu bar (`read`):
+    /// "pages" = Color and Edit under a menu with "Page" in its name, "trim" = Selection Mode and Trim Edit Mode.
+    static func toggle(_ which: String, in menus: [[String]]) -> (first: [String], second: [String])? {
+        func leaf(_ match: (String) -> Bool, under parent: ((String) -> Bool)? = nil) -> [String]? {
+            menus.first { p in
+                guard let last = p.last?.lowercased(), match(last) else { return false }
+                guard let parent else { return true }
+                return p.dropLast().contains { parent($0.lowercased()) }
+            }
+        }
+        if which == "pages" {
+            let page: (String) -> Bool = { $0.contains("page") }
+            guard let color = leaf({ $0 == "color" || $0 == "colour" }, under: page),
+                  let edit = leaf({ $0 == "edit" }, under: page) else { return nil }
+            return (color, edit)
+        }
+        guard let selection = leaf({ $0.hasPrefix("selection mode") || $0.hasPrefix("normal edit mode") }),
+              let trim = leaf({ $0.hasPrefix("trim edit mode") || $0 == "trim mode" }) else { return nil }
+        return (selection, trim)
+    }
 }
 
 /// A key the bridge presses or releases in the front app.
@@ -835,6 +864,8 @@ struct Mapper {
     /// Keys to press or release in the front app, from the last handle() calls; the caller sends and clears them.
     var keyPresses: [KeyPress] = []
     var menuPresses: [[String]] = []   // menu bar items for the app to press (App does it, through Accessibility)
+    var menuToggles: [MenuToggle] = []  // custom build: menuToggle presses (App picks the side and presses it)
+    var menuToggled: [String: Bool] = [:]  // custom build: per control, true = the first side is on (next: second)
     var streamDeckPresses: [Assignment] = []   // MCP Deck actions to fire (App does it, through StreamDeckMCP)
     /// Bank each panel's knobs, buttons and balls are on ("micro knobs", "kb1 knobs", "tk2 balls"), 1 if not set;
     /// allBanks: per group, set by a bank button for every panel.
@@ -1360,6 +1391,15 @@ struct Mapper {
                 let w = a.ball ?? -1
                 if a.toggle == true { if pressed { wheelSpeed[w] = wheelSpeed[w] == nil ? a.speed ?? Self.wheelSpeedDefault : nil } }
                 else { wheelSpeed[w] = pressed ? a.speed ?? Self.wheelSpeedDefault : nil }
+                return []
+            }
+            if a.type == .menuToggle {  // custom build
+                if pressed, let first = a.menuPath, let second = a.menuPath2 {
+                    let key = "button \(index)"
+                    let firstOn = menuToggled[key] ?? false
+                    menuToggles.append(MenuToggle(first: first, second: second, guess: firstOn ? second : first, key: key))
+                    menuToggled[key] = !firstOn
+                }
                 return []
             }
             if a.type == .menuItem {

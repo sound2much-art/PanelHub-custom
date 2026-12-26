@@ -553,6 +553,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.menuPresses.forEach { AppMenus.press($0, in: running) }
         }
         m.menuPresses = []
+        // Custom build: toggles go to the side that isn't ticked in the app's menu; with no ticks, by count
+        if !m.menuToggles.isEmpty, let name = app,
+           let running = AppMenus.running(profiles[name] ?? Profile(app: name, layouts: [:])) {
+            for t in m.menuToggles {
+                let firstOn = AppMenus.marked(t.first, in: running), secondOn = AppMenus.marked(t.second, in: running)
+                let target: [String]
+                if firstOn == true, secondOn != true { target = t.second }
+                else if secondOn == true, firstOn != true { target = t.first }
+                else { target = t.guess }
+                AppMenus.press(target, in: running)
+                m.menuToggled[t.key] = target == t.first
+            }
+        }
+        m.menuToggles = []
         m.streamDeckPresses.forEach(StreamDeckMCP.execute)
         m.streamDeckPresses = []
     }

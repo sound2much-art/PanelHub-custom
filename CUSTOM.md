@@ -163,6 +163,11 @@ acceleration 2, upstream's tuned values).
   once it has shown playback; until then the play state follows the Play/Stop presses Panel Hub sees (Mf 13/14/15
   from panel buttons, its own Stop and play-on) and Space / J / K / L typed in Resolve (global key monitor,
   Accessibility). The recorder logs presses and keys too.
+- custom.23: button kind "Toggle two menu commands" (menuToggle: menuPath and menuPath2): each press picks the
+  other one; if the app ticks the current one in its menu (AXMenuItemMarkChar), the press follows that, else it
+  alternates by count. In Resolve, one-click presets on the card find the items by title in its menu bar:
+  "Color / Edit page" (Color and Edit under a menu with "Page" in its name, e.g. Workspace › Switch to Page) and
+  "Selection / Trim mode" (Selection Mode and Trim Edit Mode). Asked by nana.
 
 ## Build and install on the Mac
 
