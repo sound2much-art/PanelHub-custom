@@ -222,6 +222,8 @@ Quit Panel Hub Custom, delete `/Applications/Panel Hub Custom.app` and, if wante
 - custom.27: copy and paste in Mapping (nana): Cmd-C copies what the selected control does (a knob: turn and push,
   a ball: both axes), Cmd-V puts it on the selected control in the layer and bank shown, in any preset or app.
   Same kind of control, or a button onto a knob's push and back. A beep when it doesn't fit. Cmd-Z undoes it.
+- custom.29: no keyboard copy and paste (nana): right-click a control in the drawing (Micro or Element) for Copy
+  and Paste. Paste is greyed out when the copied control doesn't fit.
 - custom.28 (nana: "never delete my presets"): the first launch of each version copies the whole Presets folder to
   Application Support/Panel Hub Custom/Preset backups/<version> <date>/ before touching any preset. Never pruned.
   Rule for every change: old preset files must keep loading (never remove an Assignment.Kind case or make a field

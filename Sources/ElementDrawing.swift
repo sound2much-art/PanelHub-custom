@@ -408,6 +408,7 @@ struct ElementDrawing: View {
     private func interactive<V: View>(_ spot: Spot, _ view: V) -> some View {
         view
             .onTapGesture { model.selected = spot }
+            .contextMenu { CopyPasteMenu(spot: spot, model: model) }  // custom build
             .onHover { inside in
                 if inside { model.hovered = spot } else if model.hovered == spot { model.hovered = nil }
             }

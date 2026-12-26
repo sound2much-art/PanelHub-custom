@@ -393,35 +393,35 @@ final class MapperModel: ObservableObject {
         for c in s.controls { set(nil, for: c) }
     }
 
-    // MARK: Custom build: copy and paste (Cmd-C / Cmd-V, nana)
+    // MARK: Custom build: copy and paste (right-click on a control, nana)
 
-    /// What the control selected at Cmd-C does (a knob: its turn and its push; a ball: both axes), to paste on
-    /// another control in any layer, bank, preset or app while Mapping stays open.
-    private var clipboard: (spot: Spot, assignments: [Assignment?])?
+    /// What the copied control does (a knob: its turn and its push; a ball: both axes), to paste on another control
+    /// in any layer, bank, preset or app while Mapping stays open.
+    @Published private(set) var clipboard: (spot: Spot, assignments: [Assignment?])?
 
-    func copySelected() {
-        guard let s = selected else { return }
-        clipboard = (s, s.controls.map { assignment($0) })
+    func copy(_ spot: Spot) {
+        clipboard = (spot, spot.controls.map { assignment($0) })
     }
 
-    /// Onto the selected control, in the layer and bank shown: same kind of control, or a button onto a knob's
-    /// push and a knob's push onto a button. False when there's nothing that fits.
-    func pasteSelected() -> Bool {
-        guard let s = selected, let c = clipboard else { return false }
-        var pairs: [(Control, Assignment?)] = []
-        if c.spot.sameKind(s) {
-            pairs = Array(zip(s.controls, c.assignments))
-        } else if case .button = c.spot, case .knob = s {
-            pairs = [(s.controls[1], c.assignments[0])]
-        } else if case .knob = c.spot, case .button = s {
-            pairs = [(s.controls[0], c.assignments[1])]
-        } else {
-            return false
-        }
+    /// What pasting onto `spot` would set: same kind of control, or a button onto a knob's push and a knob's push
+    /// onto a button. Nil when nothing fits.
+    private func pastePairs(onto spot: Spot) -> [(Control, Assignment?)]? {
+        guard let c = clipboard else { return nil }
+        if c.spot.sameKind(spot) { return Array(zip(spot.controls, c.assignments)) }
+        if case .button = c.spot, case .knob = spot { return [(spot.controls[1], c.assignments[0])] }
+        if case .knob = c.spot, case .button = spot { return [(spot.controls[0], c.assignments[1])] }
+        return nil
+    }
+
+    func canPaste(onto spot: Spot) -> Bool { pastePairs(onto: spot) != nil }
+
+    /// Onto `spot`, in the layer and bank shown (Cmd-Z undoes it).
+    func paste(onto spot: Spot) {
+        guard let pairs = pastePairs(onto: spot) else { return }
         edit { p in
             for (control, a) in pairs { p.assign(a, to: control.key, layout: layout, shift: editShift, shift2: shift2, bank: bank) }
         }
-        return true
+        selected = spot
     }
 
     /// A touch on the real panel selects that control (presses, or clear movement).
@@ -782,6 +782,7 @@ struct PanelDrawing: View {
         } else {
             hovered
             .onTapGesture { model.selected = spot }
+            .contextMenu { CopyPasteMenu(spot: spot, model: model) }  // custom build
             .onDrag { NSItemProvider(object: spot.text as NSString) }
             .onDrop(of: [.plainText], isTargeted: nil) { providers in
                 guard let p = providers.first else { return false }
@@ -2221,8 +2222,8 @@ final class MapperWindow: NSObject, NSWindowDelegate {
                 if m.peek != (mods == .command) { m.peek = mods == .command }
                 return e
             }
-            // Delete / Backspace clears the selected control; Cmd-Z / Cmd-Shift-Z undo and redo; Cmd-C / Cmd-V copy
-            // and paste what a control does (custom build) (not while typing in a field, which has its own).
+            // Delete / Backspace clears the selected control; Cmd-Z / Cmd-Shift-Z undo and redo
+            // (not while typing in a field, which has its own).
             NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
                 guard let self, let w = self.window, e.window === w else { return e }
                 self.shiftTap = false
@@ -2230,14 +2231,6 @@ final class MapperWindow: NSObject, NSWindowDelegate {
                 let mods = e.modifierFlags.intersection([.shift, .command, .control, .option])
                 if e.keyCode == 6, mods == .command || mods == [.command, .shift] {  // Z
                     if mods.contains(.shift) { m.redo() } else { m.undo() }
-                    return nil
-                }
-                if mods == .command, e.keyCode == 8 {  // C (by key position: any keyboard layout)
-                    m.copySelected()
-                    return nil
-                }
-                if mods == .command, e.keyCode == 9 {  // V
-                    if !m.pasteSelected() { NSSound.beep() }
                     return nil
                 }
                 guard e.keyCode == 51 || e.keyCode == 117 else { return e }
@@ -2288,5 +2281,16 @@ struct AppIcon: View {
            let i = r.icon { return i }
         let path = "/Applications/\(app).app"
         return FileManager.default.fileExists(atPath: path) ? ws.icon(forFile: path) : nil
+    }
+}
+
+/// Custom build: right-click on a control in the drawing (nana): copy what it does, paste what was copied.
+struct CopyPasteMenu: View {
+    let spot: Spot
+    @ObservedObject var model: MapperModel
+
+    var body: some View {
+        Button("Copy") { model.copy(spot) }
+        Button("Paste") { model.paste(onto: spot) }.disabled(!model.canPaste(onto: spot))
     }
 }
