@@ -557,7 +557,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !m.menuToggles.isEmpty, let name = app,
            let running = AppMenus.running(profiles[name] ?? Profile(app: name, layouts: [:])) {
             for t in m.menuToggles {
-                let firstOn = AppMenus.marked(t.first, in: running), secondOn = AppMenus.marked(t.second, in: running)
+                let firstOn: Bool? = AppMenus.marked(t.first, in: running)
+                let secondOn: Bool? = AppMenus.marked(t.second, in: running)
                 let target: [String]
                 if firstOn == true, secondOn != true { target = t.second }
                 else if secondOn == true, firstOn != true { target = t.first }
