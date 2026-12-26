@@ -186,8 +186,21 @@ check(Mapper.boost(9, nil) == 1 && Mapper.boost(9, 0.5) == 3 && Mapper.boost(0.2
 var am = Mapper()
 var ap = Profile(app: "DaVinci Resolve", layouts: ["default": Layout(controls: ["ring 2": Assignment(type: .element, panel: "mf", number: 2)])])
 ap.layouts["default"]?.controls["ring 2"]?.acceleration = 1
-let fast = Float(bitPattern: cmdAndFields(am.handle(.move(.ring(2), 4), profile: ap, mode: nil, controls: nil)[0]).1[2])
+let fast = Float(bitPattern: cmdAndFields(am.handle(.move(.ring(2), 4), profile: ap, mode: nil, controls: nil).last!).1[2])
 check(fast == 4 * 8 * 4, "accelerated element encoder")
+// The transport wheel stops playback at the start of a turn (Resolve ignores it while playing), not during the turn
+var tm = Mapper()
+let tStart = Date()
+let firstTurn = tm.handle(.move(.ring(2), 1), profile: ap, mode: nil, controls: nil, now: tStart).map { cmdAndFields($0) }
+let firstCmds: [UInt32] = firstTurn.map { $0.0 }
+let stopFields: [UInt32] = firstTurn.first?.1 ?? []
+let wantStop: [UInt32] = [0x000D0001, 14]
+check(firstCmds == [Hub.buttonDown, Hub.buttonUp, Hub.encoderChange], "transport wheel: Stop, then the jog: \(firstTurn)")
+check(stopFields == wantStop, "transport wheel: Stop is Mf 14: \(stopFields)")
+let sameTurn = tm.handle(.move(.ring(2), 1), profile: ap, mode: nil, controls: nil, now: tStart.addingTimeInterval(0.05)).map { cmdAndFields($0).0 }
+check(sameTurn == [Hub.encoderChange], "transport wheel, same turn: no Stop")
+let nextTurn = tm.handle(.move(.ring(2), 1), profile: ap, mode: nil, controls: nil, now: tStart.addingTimeInterval(1)).map { cmdAndFields($0).0 }
+check(nextTurn.first == Hub.buttonDown, "transport wheel after a pause: Stop again")
 
 // Resolve pages: labels split into columns, and switching to an action's page before sending it
 for (line, want) in [("  Sizing    Primary      Log    ", ["Sizing", "Primary", "Log"]),

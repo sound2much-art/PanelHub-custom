@@ -149,6 +149,9 @@ acceleration 2, upstream's tuned values).
   timers that macOS may not bunch): the pointer state in Mouse.swift (Glide) and the colour ball pacer
   (BallPacer in App.swift). The recorder is thread-safe. Test: the clock keeps 240 a second while the main thread
   is fully busy.
+- custom.19: the transport wheel (Mf encoder 2) works while Resolve plays: Resolve ignores it during playback
+  (nana), so the first movement of a turn (after 0.3 s without one) presses Mf Stop (14) first, then jogs.
+  Stop does nothing when Resolve is already stopped; Panel Hub can't see whether it plays.
 
 ## Build and install on the Mac
 
