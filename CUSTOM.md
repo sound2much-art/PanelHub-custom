@@ -219,3 +219,6 @@ Quit Panel Hub Custom, delete `/Applications/Panel Hub Custom.app` and, if wante
   removed), and the starter preset was then written over a preset named Default. Now an unknown kind loads as
   nothing chosen, custom.23's toggles become Color / Edit or Selection / Trim, a preset that can't be read is
   copied to Application Support/Panel Hub Custom/Unreadable presets/, and a starter never replaces a file.
+- custom.27: copy and paste in Mapping (nana): Cmd-C copies what the selected control does (a knob: turn and push,
+  a ball: both axes), Cmd-V puts it on the selected control in the layer and bank shown, in any preset or app.
+  Same kind of control, or a button onto a knob's push and back. A beep when it doesn't fit. Cmd-Z undoes it.

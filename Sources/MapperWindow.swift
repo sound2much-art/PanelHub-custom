@@ -393,6 +393,37 @@ final class MapperModel: ObservableObject {
         for c in s.controls { set(nil, for: c) }
     }
 
+    // MARK: Custom build: copy and paste (Cmd-C / Cmd-V, nana)
+
+    /// What the control selected at Cmd-C does (a knob: its turn and its push; a ball: both axes), to paste on
+    /// another control in any layer, bank, preset or app while Mapping stays open.
+    private var clipboard: (spot: Spot, assignments: [Assignment?])?
+
+    func copySelected() {
+        guard let s = selected else { return }
+        clipboard = (s, s.controls.map { assignment($0) })
+    }
+
+    /// Onto the selected control, in the layer and bank shown: same kind of control, or a button onto a knob's
+    /// push and a knob's push onto a button. False when there's nothing that fits.
+    func pasteSelected() -> Bool {
+        guard let s = selected, let c = clipboard else { return false }
+        var pairs: [(Control, Assignment?)] = []
+        if c.spot.sameKind(s) {
+            pairs = Array(zip(s.controls, c.assignments))
+        } else if case .button = c.spot, case .knob = s {
+            pairs = [(s.controls[1], c.assignments[0])]
+        } else if case .knob = c.spot, case .button = s {
+            pairs = [(s.controls[0], c.assignments[1])]
+        } else {
+            return false
+        }
+        edit { p in
+            for (control, a) in pairs { p.assign(a, to: control.key, layout: layout, shift: editShift, shift2: shift2, bank: bank) }
+        }
+        return true
+    }
+
     /// A touch on the real panel selects that control (presses, or clear movement).
     /// bridgeShift: whether the bridge's Shift is on after this event, when it drives this same app.
     func touched(_ e: PanelEvent, bridgeShift: Bool? = nil, bridgeShift2: Bool? = nil) {
@@ -2190,8 +2221,8 @@ final class MapperWindow: NSObject, NSWindowDelegate {
                 if m.peek != (mods == .command) { m.peek = mods == .command }
                 return e
             }
-            // Delete / Backspace clears the selected control; Cmd-Z / Cmd-Shift-Z undo and redo
-            // (not while typing in a field, which has its own).
+            // Delete / Backspace clears the selected control; Cmd-Z / Cmd-Shift-Z undo and redo; Cmd-C / Cmd-V copy
+            // and paste what a control does (custom build) (not while typing in a field, which has its own).
             NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
                 guard let self, let w = self.window, e.window === w else { return e }
                 self.shiftTap = false
@@ -2199,6 +2230,14 @@ final class MapperWindow: NSObject, NSWindowDelegate {
                 let mods = e.modifierFlags.intersection([.shift, .command, .control, .option])
                 if e.keyCode == 6, mods == .command || mods == [.command, .shift] {  // Z
                     if mods.contains(.shift) { m.redo() } else { m.undo() }
+                    return nil
+                }
+                if mods == .command, e.keyCode == 8 {  // C (by key position: any keyboard layout)
+                    m.copySelected()
+                    return nil
+                }
+                if mods == .command, e.keyCode == 9 {  // V
+                    if !m.pasteSelected() { NSSound.beep() }
                     return nil
                 }
                 guard e.keyCode == 51 || e.keyCode == 117 else { return e }
