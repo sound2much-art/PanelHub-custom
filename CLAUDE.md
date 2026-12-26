@@ -1,5 +1,8 @@
 # Panel Hub
 
+Custom build (nana's fork, see CUSTOM.md). Hard rule: never delete or overwrite nana's presets. Every version must
+still load presets saved by every earlier one: never remove an Assignment.Kind case or make a stored field required.
+
 Called BlackTangent until 0.2.0, then Tangent Emulator until 0.3.0 (both 2026-12-01). Bundle ID stays fr.oz-color.tangentemulator on purpose: settings, active presets and the login item carry over. On launch it moves Application Support/Tangent Emulator to Application Support/Panel Hub once. Before that, bundle ID was fr.oz-color.blacktangent. On first launch it carries over BlackTangent's profile (as the Livegrade preset "Default") and settings, except pause.
 
 macOS menu bar app that lets a Blackmagic DaVinci Resolve Micro Color Panel (USB, pid 0xDA0F) drive apps that support Tangent panels (Livegrade, Silverstack, Daylight, Resolve), with its own mapping per app. It stands in for Tangent Hub. Swift + AppKit/SwiftUI, no Xcode project: `build.sh` compiles with `swiftc`, same pattern as BackupMonitor. Thomas is a DIT, not a Swift developer: no bold, no em dashes in replies.

@@ -91,8 +91,30 @@ final class PresetStore: ObservableObject {
         write(p, as: free)
     }
 
+    /// Custom build (custom.28, nana: "never delete my presets"): the first time a version runs, before it reads or
+    /// writes any preset, the whole Presets folder is copied to Application Support/Panel Hub Custom/Preset backups/
+    /// "<version> <date>". These copies are never removed by the app.
+    private static func backupOnNewVersion() {
+        let d = UserDefaults.standard, fm = FileManager.default
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
+        guard d.string(forKey: "custom.presetsBackedUp") != version else { return }
+        guard fm.fileExists(atPath: folder.path) else { d.set(version, forKey: "custom.presetsBackedUp"); return }
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let backups = folder.deletingLastPathComponent().appendingPathComponent("Preset backups", isDirectory: true)
+        let dest = backups.appendingPathComponent("\(version) \(f.string(from: Date()))", isDirectory: true)
+        do {
+            try fm.createDirectory(at: backups, withIntermediateDirectories: true)
+            try fm.copyItem(at: folder, to: dest)
+            d.set(version, forKey: "custom.presetsBackedUp")
+        } catch {
+            NSLog("Panel Hub: could not back up the presets: %@", "\(error)")
+        }
+    }
+
     /// First launch: bring over BlackTangent's profiles and settings, then add starters for apps with no preset.
     func prepare() {
+        Self.backupOnNewVersion()  // custom build
         // Tangent Emulator (the name until 2026-12-01) kept its presets and Resolve pages here: move them once.
         let support = Self.folder.deletingLastPathComponent().deletingLastPathComponent()
         let old = support.appendingPathComponent("Tangent Emulator"), new = support.appendingPathComponent("Panel Hub")
