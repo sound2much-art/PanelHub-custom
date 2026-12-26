@@ -1339,7 +1339,7 @@ struct AssignmentEditor: View {
     private var kinds: [(Assignment.Kind?, String)] {
         if model.profile?.keyboardOnly == true {
             return movement ? [(nil, "Nothing"), (.keys, "Keyboard keys")]
-                : [(nil, "Nothing"), (.keys, "Keyboard shortcut"), (.menuItem, "Menu command"), (.streamDeck, "Stream Deck action"), (.shift, "Shift"), (.fine, "Fine"), (.speed, "Wheel speed"), (.bank, "Mapping bank")] + Self.mouseKinds
+                : [(nil, "Nothing"), (.keys, "Keyboard shortcut"), (.menuItem, "Menu command"), (.shift, "Shift"), (.fine, "Fine"), (.speed, "Wheel speed"), (.bank, "Mapping bank")] + Self.mouseKinds
         }
         // Only what this app offers: kinds with an empty list are left out (Thomas: "hide empty ones").
         let c = model.controls, resolve = model.app == "DaVinci Resolve"
@@ -1361,7 +1361,7 @@ struct AssignmentEditor: View {
             if params { k.append((.reset, "Reset")) }
             if menus { k.append((.menu, "Menu, next item")) }
             if (c?.modes.count ?? 0) > 1 { k.append((.mode, "Switch app mode")) }
-            k += [(.keys, "Keyboard shortcut"), (.menuItem, "Menu command"), (.streamDeck, "Stream Deck action"), (.shift, "Shift"), (.fine, "Fine"), (.speed, "Wheel speed"), (.bank, "Mapping bank")] + Self.mouseKinds
+            k += [(.keys, "Keyboard shortcut"), (.menuItem, "Menu command"), (.shift, "Shift"), (.fine, "Fine"), (.speed, "Wheel speed"), (.bank, "Mapping bank")] + Self.mouseKinds
         }
         // What the control already does stays listed, even if the app's list isn't loaded right now.
         if let t = Self.group(model.assignment(control)?.type), !k.contains(where: { $0.0 == t }) {

@@ -170,7 +170,8 @@ acceleration 2, upstream's tuned values).
   side that isn't ticked is pressed (by count when neither is ticked). Without the menu items: Resolve's default
   keys (Shift-6 Color, Shift-4 Edit, A, T).
 - custom.24: the transport wheel plays on sooner after it stops (nana: "almost a second"): at rest after 2.5 times
-  its usual report gap in the turn, 0.1 to 0.3 s (was a fixed 0.3 s).
+  its usual report gap in the turn, 0.1 to 0.3 s (was a fixed 0.3 s). "Stream Deck action" is no longer offered
+  in a button's Does menu (nana); a button that already has one keeps it.
 
 ## Build and install on the Mac
 
