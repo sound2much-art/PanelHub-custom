@@ -193,7 +193,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func refreshLEDs() {
         let t = paused ? nil : target()
-        panel.leds = t.map { mapper.leds(profile: $0.profile, mode: $0.link?.mode) } ?? 0
+        // custom build: with no preset in use, still the red lights in the normal layer (see Mapper.redLEDs)
+        panel.leds = t.map { mapper.leds(profile: $0.profile, mode: $0.link?.mode) }
+            ?? (!paused && mapper.shiftLayer == 0 ? Mapper.redLEDs : 0)
     }
 
     private func frontmostLink() -> AppLink? {

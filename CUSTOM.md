@@ -234,3 +234,5 @@ Quit Panel Hub Custom, delete `/Applications/Panel Hub Custom.app` and, if wante
 - custom.30: Shift 3 (nana): a third Shift layer like Shift 2 (Layout.shift3, Bank.shift3, Assignment.layer = 3),
   "Shift held 3" in Mapping's toolbar, Shift 3 in a Shift button's Layer switch, light "While Shift 3 is on".
   One Shift layer at a time; the last pressed wins.
+- custom.31 (nana): BYPASS and DISABLE's red lights are on in the Normal layer (no Shift, Shift 2 or Shift 3 on) and
+  off otherwise. Nothing else changes them (presses, modes, lights chosen in Mapping).

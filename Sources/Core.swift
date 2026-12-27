@@ -1258,8 +1258,12 @@ struct Mapper {
             }
             if on || bankOn || shiftOn { mask |= 1 << UInt64(bit) }
         }
-        return mask
+        // Custom build (custom.31, nana): BYPASS and DISABLE's red lights are on in the normal layer (no Shift on)
+        // and only then; nothing else lights or darkens them.
+        return shiftLayer == 0 ? mask | Self.redLEDs : mask & ~Self.redLEDs
     }
+    /// BYPASS (bit 0) and DISABLE (bit 3), the panel's two red lights.
+    static let redLEDs: UInt64 = 1 << 0 | 1 << 3
 
     /// Release every key still held, e.g. before switching to another app's preset.
     mutating func releaseKeys() {

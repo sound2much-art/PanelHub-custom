@@ -376,23 +376,34 @@ check(on.first?.1 == [2] && off.first?.0 == Hub.actionOff && off.first?.1 == [2]
 // LEDs and Shift / Fine toggle
 let ledProfile = Profile(app: "Livegrade", layouts: ["default": Layout(controls: [
     "button 24": Assignment(type: .shift), "button 25": Assignment(type: .fine, toggle: true),
-    "button 20": Assignment(type: .mode, id: "0x00010001"), "button 30": Assignment(type: .action, id: "0x200c0500"),
+    "button 29": Assignment(type: .mode, id: "0x00010001"), "button 30": Assignment(type: .action, id: "0x200c0500"),
 ])])
 var ledMapper = Mapper()
 func bit(_ b: Int) -> UInt64 { 1 << UInt64(PanelReport.ledBit[b]!) }
-check(ledMapper.leds(profile: ledProfile, mode: 0x00010001) == bit(20), "mode button lit for the current mode")
-check(ledMapper.leds(profile: ledProfile, mode: 0x00010002) == 0, "other mode: off")
+let red = Mapper.redLEDs  // custom.31: BYPASS and DISABLE lit in the normal layer
+check(red == bit(20) | bit(21), "the red lights are BYPASS and DISABLE")
+check(ledMapper.leds(profile: ledProfile, mode: 0x00010001) == bit(29) | red, "mode button lit for the current mode")
+check(ledMapper.leds(profile: ledProfile, mode: 0x00010002) == red, "other mode: off")
 _ = ledMapper.handle(.button(24, pressed: true), profile: ledProfile, mode: nil, controls: nil)
-check(ledMapper.leds(profile: ledProfile, mode: nil) == bit(24) && ledMapper.shiftHeld == 1, "held shift lit")
+check(ledMapper.leds(profile: ledProfile, mode: nil) == bit(24) && ledMapper.shiftHeld == 1, "held shift lit, the red lights off")
 _ = ledMapper.handle(.button(24, pressed: false), profile: ledProfile, mode: nil, controls: nil)
 _ = ledMapper.handle(.button(25, pressed: true), profile: ledProfile, mode: nil, controls: nil)
 _ = ledMapper.handle(.button(25, pressed: false), profile: ledProfile, mode: nil, controls: nil)
-check(ledMapper.leds(profile: ledProfile, mode: nil) == bit(25) && ledMapper.fineHeld == 1, "toggled fine stays on and lit")
+check(ledMapper.leds(profile: ledProfile, mode: nil) == bit(25) | red && ledMapper.fineHeld == 1, "toggled fine stays on and lit")
 _ = ledMapper.handle(.button(25, pressed: true), profile: ledProfile, mode: nil, controls: nil)
 _ = ledMapper.handle(.button(25, pressed: false), profile: ledProfile, mode: nil, controls: nil)
-check(ledMapper.fineHeld == 0 && ledMapper.leds(profile: ledProfile, mode: nil) == 0, "second press turns fine off")
+check(ledMapper.fineHeld == 0 && ledMapper.leds(profile: ledProfile, mode: nil) == red, "second press turns fine off")
 _ = ledMapper.handle(.button(30, pressed: true), profile: ledProfile, mode: nil, controls: nil)
-check(ledMapper.leds(profile: ledProfile, mode: nil) == bit(30), "LED button lit while pressed")
+check(ledMapper.leds(profile: ledProfile, mode: nil) == bit(30) | red, "LED button lit while pressed")
+// custom.31: pressing BYPASS or a light chosen for it doesn't change the red lights; any Shift layer turns them off
+var redMapper = Mapper()
+var redProfile = ledProfile
+redProfile.lights = ["button 20": "off"]
+_ = redMapper.handle(.button(21, pressed: true), profile: redProfile, mode: nil, controls: nil)
+check(redMapper.leds(profile: redProfile, mode: nil) & red == red, "normal layer: both red lights on, whatever else")
+redMapper.shift3Held = 1
+check(redMapper.leds(profile: redProfile, mode: nil) & red == 0, "Shift 3 on: red lights off")
+redMapper.shift3Held = 0
 
 // Menu command: a press queues the menu path for the app; release does nothing
 var mm = Mapper()
@@ -444,7 +455,7 @@ _ = speedMapper.handle(.button(24, pressed: true), profile: speedProfile, mode: 
 _ = speedMapper.handle(.button(24, pressed: false), profile: speedProfile, mode: nil, controls: controls)
 check(abs(ringInc(0) - plain * 3) < 1e-6, "speed x3 on its wheel")
 check(abs(ringInc(1) - plain) < 1e-6, "other wheel unchanged")
-check(speedMapper.leds(profile: speedProfile, mode: nil) == 1 << 4, "speed LED on")
+check(speedMapper.leds(profile: speedProfile, mode: nil) == 1 << 4 | Mapper.redLEDs, "speed LED on")
 _ = speedMapper.handle(.button(24, pressed: true), profile: speedProfile, mode: nil, controls: controls)
 check(abs(ringInc(0) - plain) < 1e-6, "second press: back to normal")
 
