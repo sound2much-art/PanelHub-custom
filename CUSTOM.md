@@ -239,3 +239,6 @@ Quit Panel Hub Custom, delete `/Applications/Panel Hub Custom.app` and, if wante
 - custom.32 (nana: "cancel the backups, I'll take care of backups myself"): no more automatic preset backups (custom.28
   and custom.30's are gone). What stays: old preset files keep loading, a starter never writes over a file, and a
   preset that can't be read is copied to "Unreadable presets" before anything else.
+- custom.33 (nana): "Window Pan / Tilt" in a ball's menu for Resolve: left/right = Pan, up/down = Tilt of the window
+  selected in Resolve (Element Kb knobs 3 and 4 on the Window page, [1, 2]; the bridge opens that page first).
+  Speed by the ball's sensitivity; direction by its invert switches (untested on the panel).

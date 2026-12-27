@@ -488,6 +488,10 @@ final class MapperModel: ObservableObject {
         let ax = assignment(.ballX(ball)), ay = assignment(.ballY(ball))
         if ax?.type == .pointer { return "Mouse" }  // custom build
         if ax?.type == .screenDrag { return ax?.name.flatMap { $0.isEmpty ? nil : $0 } ?? "Drag on screen" }
+        if ax?.type == .element, ax?.panel == "kb", ax?.page == Self.windowPage,  // custom build
+           ax?.number == Self.windowPanTilt[0].knob, ay?.number == Self.windowPanTilt[1].knob {
+            return "Window Pan / Tilt"
+        }
         if ax?.type == .element, ax?.panel == "tk", let n = ax?.number {  // Resolve: Tk encoders 0/1, 3/4, 6/7
             return n % 3 == 0 && n < 9 && ay?.panel == "tk" && ay?.number == n + 1 ? Self.resolveWheels[n / 3] : "Custom"
         }
@@ -496,6 +500,10 @@ final class MapperModel: ObservableObject {
     }
 
     static let resolveWheels = ["Lift", "Gamma", "Gain"]
+    /// Custom build (nana): Resolve's Window page (second main page, its third button: Resources/Resolve pages.json),
+    /// where Kb knob 3 is Pan and 4 is Tilt of the window selected in Resolve.
+    static let windowPage = [1, 2]
+    static let windowPanTilt = [(knob: 3, name: "Window · Pan"), (knob: 4, name: "Window · Tilt")]
 
     /// An Element control nothing remaps does what it does without Panel Hub (in Resolve).
     private var notAssigned: String { bank > 1 ? "Same as bank 1" : element ? "Not remapped" : "Not assigned" }
@@ -1237,6 +1245,7 @@ struct BallEditor: View {
                     ForEach(0..<3, id: \.self) { w in
                         Button(MapperModel.resolveWheels[w]) { setResolveWheel(w) }
                     }
+                    Button("Window Pan / Tilt") { setWindowPanTilt() }  // custom build
                 }
                 ForEach(wheels, id: \.name) { w in
                     Button(w.name) {
@@ -1359,6 +1368,17 @@ struct BallEditor: View {
             var a = model.assignment(c) ?? Assignment(type: .element)
             a.type = .element; a.panel = "tk"; a.number = n; a.page = nil; a.id = nil
             a.name = "\(MapperModel.resolveWheels[w]) wheel \(axis)"
+            model.set(a, for: c)
+        }
+    }
+
+    /// Custom build (nana): the ball moves the window selected in Resolve, left/right = Pan, up/down = Tilt (the
+    /// Window page's knobs; the bridge opens that page first). Keeps sensitivity and invert.
+    private func setWindowPanTilt() {
+        for (c, k) in zip([Control.ballX(ball), .ballY(ball)], MapperModel.windowPanTilt) {
+            var a = model.assignment(c) ?? Assignment(type: .element)
+            a.type = .element; a.panel = "kb"; a.number = k.knob; a.page = MapperModel.windowPage; a.id = nil
+            a.name = k.name
             model.set(a, for: c)
         }
     }
