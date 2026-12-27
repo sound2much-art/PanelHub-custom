@@ -228,3 +228,9 @@ Quit Panel Hub Custom, delete `/Applications/Panel Hub Custom.app` and, if wante
   Application Support/Panel Hub Custom/Preset backups/<version> <date>/ before touching any preset. Never pruned.
   Rule for every change: old preset files must keep loading (never remove an Assignment.Kind case or make a field
   required), and nothing may write over a preset file the app couldn't read.
+- custom.30 (nana): one backup kept up to date instead of a new folder per version: the first launch of each version
+  copies every preset file to ~/Documents/PANEL AI/backup/Panel Hub Custom/Presets, over the older copy (files are
+  only added or updated there). The "Preset backups" folders custom.28 made in Application Support are left alone.
+- custom.30: Shift 3 (nana): a third Shift layer like Shift 2 (Layout.shift3, Bank.shift3, Assignment.layer = 3),
+  "Shift held 3" in Mapping's toolbar, Shift 3 in a Shift button's Layer switch, light "While Shift 3 is on".
+  One Shift layer at a time; the last pressed wins.

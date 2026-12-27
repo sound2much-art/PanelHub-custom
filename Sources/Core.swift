@@ -389,7 +389,7 @@ struct Assignment: Codable, Equatable {
     var smooth: Double?         // pointer (Mouse ball): ms the pointer trails the ball to glide between the panel's
                                 // bursts, nil = Mapper.pointerSmoothDefault, 0 = move at each report
     var spot: [Double]?         // screenDrag / screenClick: [x, y] points from the top-left of the app's main window
-    var layer: Int?             // shift: 2 = Shift 2 (its own layer), nil = Shift (1)
+    var layer: Int?             // shift: 2 = Shift 2, 3 = Shift 3 (layers of their own), nil = Shift (1)
     var zone: Int?              // hdrExposure: 0 Black, 1 Dark, 2 Shadow, 3 Light, 4 Highlight, 5 Specular, 6 Global
                                 // (hdrZones: step -1 = the left three zones, +1 = the right three)
     var hold: Bool?             // bank to a given bank: only while held, back on release;
@@ -678,6 +678,7 @@ struct Layout: Codable, Equatable {
     var controls: [String: Assignment] = [:]
     var shift: [String: Assignment]? = nil   // used while a "shift" button is held
     var shift2: [String: Assignment]? = nil  // custom build: used while a Shift 2 button is held (wins over Shift)
+    var shift3: [String: Assignment]? = nil  // custom build (custom.30): used while a Shift 3 button is held
     /// Banks 2, 3... ("2" -> what controls do there). Bank 1 is `controls` and `shift` above. A control a bank
     /// doesn't set does what it does in bank 1, so a bank only needs what changes.
     var banks: [String: Bank]? = nil
@@ -686,14 +687,16 @@ struct Layout: Codable, Equatable {
         var controls: [String: Assignment] = [:]
         var shift: [String: Assignment]? = nil
         var shift2: [String: Assignment]? = nil
+        var shift3: [String: Assignment]? = nil
     }
 
     /// How many banks: 1 plus the highest one made in Mapping (an empty bank still counts).
     var bankCount: Int { max(1, banks?.keys.compactMap { Int($0) }.max() ?? 1) }
 
     /// What a control does in a bank, Shift on or off, falling back to bank 1 and to the normal layer.
-    func lookup(_ key: String, bank: Int = 1, shifted: Bool, shifted2: Bool = false) -> Assignment? {
+    func lookup(_ key: String, bank: Int = 1, shifted: Bool, shifted2: Bool = false, shifted3: Bool = false) -> Assignment? {
         let b = bank > 1 ? banks?[String(bank)] : nil
+        if shifted3, let a = b?.shift3?[key] ?? shift3?[key] { return a }  // custom build: Shift 3
         if shifted2, let a = b?.shift2?[key] ?? shift2?[key] { return a }  // custom build: Shift 2
         if shifted, let a = b?.shift?[key] ?? shift?[key] { return a }
         return b?.controls[key] ?? controls[key]
@@ -756,11 +759,13 @@ struct Profile: Codable, Equatable {
             l.controls = fix(l.controls) ?? [:]
             l.shift = fix(l.shift)
             l.shift2 = fix(l.shift2)
+            l.shift3 = fix(l.shift3)
             l.banks = l.banks?.mapValues { b in
                 var b = b
                 b.controls = fix(b.controls) ?? [:]
                 b.shift = fix(b.shift)
                 b.shift2 = fix(b.shift2)
+                b.shift3 = fix(b.shift3)
                 return b
             }
             layouts[name] = l
@@ -787,22 +792,29 @@ struct Profile: Codable, Equatable {
     }
 
     /// What a control does in one layout, bank and layer, without falling back (for editing).
-    func assignment(_ key: String, layout: String, shift: Bool, shift2: Bool = false, bank: Int = 1) -> Assignment? {
+    func assignment(_ key: String, layout: String, shift: Bool, shift2: Bool = false, shift3: Bool = false, bank: Int = 1) -> Assignment? {
         if bank > 1 {
             let b = layouts[layout]?.banks?[String(bank)]
+            if shift3 { return b?.shift3?[key] }
             return shift2 ? b?.shift2?[key] : shift ? b?.shift?[key] : b?.controls[key]
         }
-        return shift2 ? layouts[layout]?.shift2?[key] : shift ? layouts[layout]?.shift?[key] : layouts[layout]?.controls[key]
+        let l = layouts[layout]
+        if shift3 { return l?.shift3?[key] }
+        return shift2 ? l?.shift2?[key] : shift ? l?.shift?[key] : l?.controls[key]
     }
 
     /// Set or clear (nil) what a control does. A new mode layout starts as a copy of the default one,
     /// because the bridge uses a mode's layout instead of the default, not on top of it.
-    mutating func assign(_ a: Assignment?, to key: String, layout: String, shift: Bool, shift2: Bool = false, bank: Int = 1) {
+    mutating func assign(_ a: Assignment?, to key: String, layout: String, shift: Bool, shift2: Bool = false, shift3: Bool = false, bank: Int = 1) {
         var l = layouts[layout] ?? layouts[Self.defaultLayout] ?? Layout()
         if bank > 1 {
             var banks = l.banks ?? [:]
             var b = banks[String(bank)] ?? Layout.Bank()
-            if shift2 {
+            if shift3 {
+                var sh = b.shift3 ?? [:]
+                sh[key] = a
+                b.shift3 = sh.isEmpty ? nil : sh
+            } else if shift2 {
                 var sh = b.shift2 ?? [:]
                 sh[key] = a
                 b.shift2 = sh.isEmpty ? nil : sh
@@ -815,6 +827,10 @@ struct Profile: Codable, Equatable {
             }
             banks[String(bank)] = b
             l.banks = banks
+        } else if shift3 {
+            var sh = l.shift3 ?? [:]
+            sh[key] = a
+            l.shift3 = sh.isEmpty ? nil : sh
         } else if shift2 {
             var sh = l.shift2 ?? [:]
             sh[key] = a
@@ -831,16 +847,16 @@ struct Profile: Codable, Equatable {
 
     /// Put a colour wheel (an app binding: X, Y, level) on a ball, keeping each control's sensitivity
     /// and invert. withRing also puts the level on that ball's ring.
-    mutating func assignWheel(_ b: AppControls.Binding, ball: Int, withRing: Bool, layout: String, shift: Bool, shift2: Bool = false, bank: Int = 1,
-                              names: [UInt32: AppControls.Parameter]) {
+    mutating func assignWheel(_ b: AppControls.Binding, ball: Int, withRing: Bool, layout: String, shift: Bool, shift2: Bool = false, shift3: Bool = false,
+                              bank: Int = 1, names: [UInt32: AppControls.Parameter]) {
         var targets: [(Control, Int)] = [(.ballX(ball), 0), (.ballY(ball), 1)]
         if withRing { targets.append((.ring(ball), 2)) }
         for (c, n) in targets where n < b.members.count {
-            var a = assignment(c.key, layout: layout, shift: shift, bank: bank) ?? Assignment(type: .parameter)
+            var a = assignment(c.key, layout: layout, shift: shift, shift2: shift2, shift3: shift3, bank: bank) ?? Assignment(type: .parameter)
             a.type = .parameter
             a.id = String(format: "0x%08X", b.members[n])
             a.name = names[b.members[n]]?.name
-            assign(a, to: c.key, layout: layout, shift: shift, shift2: shift2, bank: bank)
+            assign(a, to: c.key, layout: layout, shift: shift, shift2: shift2, shift3: shift3, bank: bank)
         }
     }
 
@@ -879,7 +895,7 @@ struct Mapper {
     /// Lock). The last held one wins.
     var shiftLatch = 0
     private var shiftHolds: [(button: Int, layer: Int)] = []
-    /// The Shift layer in use now: 0 none, 1 Shift, 2 Shift 2.
+    /// The Shift layer in use now: 0 none, 1 Shift, 2 Shift 2, 3 Shift 3.
     var shiftLayer: Int {
         if let h = shiftHolds.last?.layer { return h == shiftLatch ? 0 : h }
         return shiftLatch
@@ -894,7 +910,14 @@ struct Mapper {
         get { shiftLayer == 2 ? 1 : 0 }
         set { setShiftLayer(2, on: newValue > 0) }
     }
-    private mutating func setShiftLayer(_ layer: Int, on: Bool) {
+    /// Custom build (custom.30): 1 while Shift 3 is in use; setting it works like shiftHeld.
+    var shift3Held: Int {
+        get { shiftLayer == 3 ? 1 : 0 }
+        set { setShiftLayer(3, on: newValue > 0) }
+    }
+    /// The layer a Shift button gives: 1, 2 or 3.
+    static func layerOfShift(_ a: Assignment) -> Int { a.layer == 2 || a.layer == 3 ? a.layer! : 1 }
+    mutating func setShiftLayer(_ layer: Int, on: Bool) {
         guard (shiftLayer == layer) != on else { return }
         shiftHolds = []
         shiftLatch = on ? layer : 0
@@ -1088,7 +1111,7 @@ struct Mapper {
     }
     /// What a control does now: its bank, the Shift layer while Shift is on, falling back to bank 1.
     func assignment(_ c: Control, layout: Layout) -> Assignment? {
-        layout.lookup(c.key, bank: bank(of: c, layout: layout), shifted: shiftHeld > 0, shifted2: shift2Held > 0)
+        layout.lookup(c.key, bank: bank(of: c, layout: layout), shifted: shiftHeld > 0, shifted2: shift2Held > 0, shifted3: shift3Held > 0)
     }
 
     /// A bank button pressed (button `i`): move its panel's (or every panel's) groups to the next, previous or
@@ -1193,12 +1216,14 @@ struct Mapper {
         case "toggle": return lightToggled.contains(button)
         case "shift1": return shiftHeld > 0
         case "shift2": return shift2Held > 0
+        case "shift3": return shift3Held > 0
         default: return false
         }
     }
     static let lightModes: [(id: String?, name: String)] = [
         (nil, "Automatic"), ("off", "Off"), ("on", "Always on"), ("held", "While pressed"),
         ("toggle", "On / off with each press"), ("shift1", "While Shift 1 is on"), ("shift2", "While Shift 2 is on"),
+        ("shift3", "While Shift 3 is on"),
     ]
 
     /// Custom build: banks as they were before a held bank button was pressed, by button.
@@ -1226,7 +1251,7 @@ struct Mapper {
                 || (a?.type == .pointer && pointer[a?.ball ?? Self.pointerWheelDefault] != nil)
                 || (a?.type == .modifier && heldModifiers[button] != nil)
             let bankOn = a.map { ($0.toggle == true || $0.hold == true) && bankIsOn($0, button: button) } ?? false  // custom build
-            let shiftOn = a.map { $0.type == .shift && shiftLayer == ($0.layer == 2 ? 2 : 1) } ?? false
+            let shiftOn = a.map { $0.type == .shift && shiftLayer == Self.layerOfShift($0) } ?? false
             if let mode = profile.lights?[Control.button(button).key] {  // custom build: the light chosen in Mapping
                 if light(mode, button: button) { mask |= 1 << UInt64(bit) }
                 continue
@@ -1352,8 +1377,8 @@ struct Mapper {
                     if a.toggle == true { if pressed { n = n > 0 ? 0 : 1 } }
                     else { n = max(0, n + (pressed ? 1 : -1)) }
                 }
-                if a.type == .shift {  // custom build: like Caps Lock, Shift and Shift 2 never both on (see shiftLatch)
-                    let layer = a.layer == 2 ? 2 : 1
+                if a.type == .shift {  // custom build: like Caps Lock, one Shift layer at a time (see shiftLatch)
+                    let layer = Self.layerOfShift(a)
                     if a.toggle == true { if pressed { shiftLatch = shiftLatch == layer ? 0 : layer } }
                     else if pressed { shiftHolds.removeAll { $0.button == i }; shiftHolds.append((i, layer)) }
                     else { shiftHolds.removeAll { $0.button == i } }

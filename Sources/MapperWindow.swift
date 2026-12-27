@@ -229,13 +229,18 @@ final class MapperModel: ObservableObject {
     /// Custom build: Shift 2, its own layer; while it's on, Mapping shows and edits that layer.
     @Published var shift2 = false { didSet { if shift2 != oldValue { onShift2?(shift2) } } }
     var onShift2: ((Bool) -> Void)?
-    /// The layer edited: 0 normal, 1 Shift, 2 Shift 2 (the toolbar switch).
+    /// Custom build (custom.30): Shift 3, like Shift 2.
+    @Published var shift3 = false { didSet { if shift3 != oldValue { onShift3?(shift3) } } }
+    var onShift3: ((Bool) -> Void)?
+    /// The layer edited: 0 normal, 1 Shift, 2 Shift 2, 3 Shift 3 (the toolbar switch).
     var layer: Int {
-        get { shift2 ? 2 : shift ? 1 : 0 }
-        set { shift = newValue == 1; shift2 = newValue == 2 }
+        get { shift3 ? 3 : shift2 ? 2 : shift ? 1 : 0 }
+        set { shift = newValue == 1; shift2 = newValue == 2; shift3 = newValue == 3 }
     }
-    /// Shift (1) is the layer edited: Shift on and Shift 2 off.
-    var editShift: Bool { shift && !shift2 }
+    /// Shift (1) is the layer edited: Shift on, Shift 2 and 3 off.
+    var editShift: Bool { shift && !shift2 && !shift3 }
+    /// Shift 2 is the layer edited.
+    var editShift2: Bool { shift2 && !shift3 }
     var onShift: ((Bool) -> Void)?
     /// Use the drawing as a panel: clicks and drags become panel events, sent to the bridge (App.emulate).
     /// It counts as a plugged-in panel: Panel Hub takes over from Tangent Hub while it's on (App.update).
@@ -286,10 +291,10 @@ final class MapperModel: ObservableObject {
 
     var profile: Profile? { store.current(key) }
 
-    func assignment(_ c: Control) -> Assignment? { profile?.assignment(c.key, layout: layout, shift: editShift, shift2: shift2, bank: bank) }
+    func assignment(_ c: Control) -> Assignment? { profile?.assignment(c.key, layout: layout, shift: editShift, shift2: editShift2, shift3: shift3, bank: bank) }
 
     func set(_ a: Assignment?, for c: Control) {
-        edit { $0.assign(a, to: c.key, layout: layout, shift: editShift, shift2: shift2, bank: bank) }
+        edit { $0.assign(a, to: c.key, layout: layout, shift: editShift, shift2: editShift2, shift3: shift3, bank: bank) }
     }
 
     // MARK: Custom build: pick a spot in the app's window (Drag / Click on screen)
@@ -419,19 +424,22 @@ final class MapperModel: ObservableObject {
     func paste(onto spot: Spot) {
         guard let pairs = pastePairs(onto: spot) else { return }
         edit { p in
-            for (control, a) in pairs { p.assign(a, to: control.key, layout: layout, shift: editShift, shift2: shift2, bank: bank) }
+            for (control, a) in pairs { p.assign(a, to: control.key, layout: layout, shift: editShift, shift2: editShift2, shift3: shift3, bank: bank) }
         }
         selected = spot
     }
 
     /// A touch on the real panel selects that control (presses, or clear movement).
     /// bridgeShift: whether the bridge's Shift is on after this event, when it drives this same app.
-    func touched(_ e: PanelEvent, bridgeShift: Bool? = nil, bridgeShift2: Bool? = nil) {
+    func touched(_ e: PanelEvent, bridgeShift: Bool? = nil, bridgeShift2: Bool? = nil, bridgeShift3: Bool? = nil) {
         // The panel's own Shift button: show the layer the panel is really in (Thomas, 4 Dec 2026: toggling
         // it from Normal while Mapping showed Shift used to leave the two the wrong way round).
         if case .button(let i, let pressed) = e,
            let a = profile?.assignment(Control.button(i).key, layout: layout, shift: false), a.type == .shift {
-            if a.layer == 2 {  // custom build: Shift 2
+            if a.layer == 3 {  // custom build: Shift 3
+                if let on = bridgeShift3 { shift3 = on }
+                else if a.toggle == true { if pressed { shift3.toggle() } } else { shift3 = pressed }
+            } else if a.layer == 2 {  // custom build: Shift 2
                 if let on = bridgeShift2 { shift2 = on }
                 else if a.toggle == true { if pressed { shift2.toggle() } } else { shift2 = pressed }
             } else {
@@ -454,10 +462,10 @@ final class MapperModel: ObservableObject {
         guard from != to, from.sameKind(to) else { return }
         edit { p in
             for (a, b) in zip(from.controls, to.controls) {
-                let x = p.assignment(a.key, layout: layout, shift: editShift, shift2: shift2, bank: bank)
-                let y = p.assignment(b.key, layout: layout, shift: editShift, shift2: shift2, bank: bank)
-                p.assign(y, to: a.key, layout: layout, shift: editShift, shift2: shift2, bank: bank)
-                p.assign(x, to: b.key, layout: layout, shift: editShift, shift2: shift2, bank: bank)
+                let x = p.assignment(a.key, layout: layout, shift: editShift, shift2: editShift2, shift3: shift3, bank: bank)
+                let y = p.assignment(b.key, layout: layout, shift: editShift, shift2: editShift2, shift3: shift3, bank: bank)
+                p.assign(y, to: a.key, layout: layout, shift: editShift, shift2: editShift2, shift3: shift3, bank: bank)
+                p.assign(x, to: b.key, layout: layout, shift: editShift, shift2: editShift2, shift3: shift3, bank: bank)
             }
         }
         selected = to
@@ -506,7 +514,7 @@ final class MapperModel: ObservableObject {
         guard let a else { return nil }
         if let t = a.title?.trimmingCharacters(in: .whitespaces), !t.isEmpty { return t }
         switch a.type {
-        case .shift: return a.layer == 2 ? "Shift 2" : "Shift"
+        case .shift: return a.layer == 2 ? "Shift 2" : a.layer == 3 ? "Shift 3" : "Shift"
         case .fine: return "Fine"
         case .bank: return bankName(a)
         case .speed: return "\(a.ball.map { PanelLayout.wheelName($0) } ?? "All wheels") ×\(String(format: "%g", a.speed ?? Mapper.wheelSpeedDefault))"
@@ -998,7 +1006,7 @@ struct MapperView: View {
                             let names = model.controls?.parameters ?? [:]
                             model.edit { p in
                                 for (b, wheel) in combo.wheels.enumerated() {
-                                    p.assignWheel(wheel, ball: b, withRing: true, layout: model.layout, shift: model.editShift, shift2: model.shift2, bank: model.bank, names: names)
+                                    p.assignWheel(wheel, ball: b, withRing: true, layout: model.layout, shift: model.editShift, shift2: model.editShift2, shift3: model.shift3, bank: model.bank, names: names)
                                 }
                             }
                         }
@@ -1042,8 +1050,9 @@ struct MapperView: View {
                 Text("Normal").tag(0)
                 Text("Shift held 1").tag(1)
                 Text("Shift held 2").tag(2)
+                Text("Shift held 3").tag(3)
             }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 280)
+            .pickerStyle(.segmented).labelsHidden().frame(width: 370)
             .focusable(false)
 
             Button { showSensitivity.toggle() } label: {
@@ -1148,7 +1157,7 @@ struct MapperView: View {
             if let s = model.selected {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.title(s)).font(.system(size: 20, weight: .bold))
-                    Text(["Normal layer", "Shift 1 layer", "Shift 2 layer"][model.layer]).font(.caption).foregroundStyle(Theme.text2)
+                    Text(["Normal layer", "Shift 1 layer", "Shift 2 layer", "Shift 3 layer"][model.layer]).font(.caption).foregroundStyle(Theme.text2)
                 }
                 switch s {
                 case .knob(let i):
@@ -1232,7 +1241,7 @@ struct BallEditor: View {
                 ForEach(wheels, id: \.name) { w in
                     Button(w.name) {
                         let names = model.controls?.parameters ?? [:]
-                        model.edit { $0.assignWheel(w, ball: ball, withRing: false, layout: model.layout, shift: model.editShift, shift2: model.shift2, bank: model.bank, names: names) }
+                        model.edit { $0.assignWheel(w, ball: ball, withRing: false, layout: model.layout, shift: model.editShift, shift2: model.editShift2, shift3: model.shift3, bank: model.bank, names: names) }
                     }
                 }
                 Divider()
@@ -1279,7 +1288,7 @@ struct BallEditor: View {
             if let name = model.wheel(ball), let w = wheels.first(where: { $0.name == name }), w.members.count > 2 {
                 Button("Also put its level on the \(PanelLayout.ringName(ball).lowercased())") {
                     let names = model.controls?.parameters ?? [:]
-                    model.edit { $0.assignWheel(w, ball: ball, withRing: true, layout: model.layout, shift: model.editShift, shift2: model.shift2, bank: model.bank, names: names) }
+                    model.edit { $0.assignWheel(w, ball: ball, withRing: true, layout: model.layout, shift: model.editShift, shift2: model.editShift2, shift3: model.shift3, bank: model.bank, names: names) }
                 }
                 .buttonStyle(.link)
             }
@@ -1816,10 +1825,11 @@ struct AssignmentEditor: View {
             }
             if a.type == .shift {  // custom build: Shift 2, a layer of its own
                 Picker("Layer", selection: Binding(get: { a.layer ?? 1 }, set: { v in
-                    var b = a; b.layer = v == 2 ? 2 : nil; model.set(b, for: control)
+                    var b = a; b.layer = v == 2 || v == 3 ? v : nil; model.set(b, for: control)
                 })) {
                     Text("Shift 1").tag(1)
                     Text("Shift 2").tag(2)
+                    Text("Shift 3").tag(3)
                 }
                 .pickerStyle(.segmented)
                 if !model.element, model.layer == 0,
@@ -1850,7 +1860,7 @@ struct AssignmentEditor: View {
                 .resetOnDoubleClick { model.edit { $0.fineSpeed = nil } }
                 .help("How fast everything moves while Fine is on, for this app")
             }
-            Text(a.type == .shift ? "Controls use the \(a.layer == 2 ? "Shift 2" : "Shift 1") layer while it's on (Shift 2 wins when both are on). Edit it with \"Shift held \(a.layer == 2 ? 2 : 1)\" at the top right."
+            Text(a.type == .shift ? "Controls use the Shift \(Mapper.layerOfShift(a)) layer while it's on (one Shift layer at a time). Edit it with \"Shift held \(Mapper.layerOfShift(a))\" at the top right."
                  : a.type == .fine ? "Everything moves slower while it's on." : "The wheel's ball and ring change speed while it's on.")
                 .font(.caption).foregroundStyle(Theme.text2)
             if !model.element, PanelReport.ledBit[{ if case .button(let i) = control { return i } else { return -1 } }()] != nil {

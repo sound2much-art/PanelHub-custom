@@ -787,6 +787,30 @@ layersPress(25)
 check(layers.shift2Held == 1 && layers.shiftHeld == 0 && layers.assignment(.button(20), layout: layersLayout)?.mouse == 2, "Shift 2 pressed last: Shift off")
 layersPress(25)
 check(layers.shift2Held == 0 && layers.shiftHeld == 0 && layers.assignment(.button(20), layout: layersLayout)?.mouse == nil, "Shift 2 again: both off")
+// custom.30: Shift 3, a third layer of its own, works like Shift 2 (one Shift layer at a time)
+var layerShift3 = Assignment(type: .shift, toggle: true, title: "Shift 3"); layerShift3.layer = 3
+layersProfile.assign(layerShift3, to: "button 21", layout: "default", shift: false)
+layersProfile.assign(Assignment(type: .click, title: "three"), to: "button 20", layout: "default", shift: false, shift3: true)
+_ = layersProfile.addBank(layout: "default")
+layersProfile.assign(Assignment(type: .click, title: "three, bank 2"), to: "button 19", layout: "default", shift: false, shift3: true, bank: 2)
+let stored3 = layersProfile.assignment("button 20", layout: "default", shift: false, shift3: true)?.title
+let stored2 = layersProfile.assignment("button 20", layout: "default", shift: false, shift2: true)?.mouse
+check(stored3 == "three" && stored2 == 2, "Shift 3 layer stored apart from Shift 2")
+check(layersProfile.assignment("button 19", layout: "default", shift: false, shift3: true, bank: 2)?.title == "three, bank 2",
+      "Shift 3 in bank 2")
+let layers3Layout = layersProfile.layouts["default"]!
+var layers3 = Mapper()
+func layers3Press(_ b: Int) { for d in [true, false] { _ = layers3.handle(.button(b, pressed: d), profile: layersProfile, mode: nil, controls: nil) } }
+layers3Press(21)
+check(layers3.shift3Held == 1 && layers3.shiftLayer == 3 && layers3.assignment(.button(20), layout: layers3Layout)?.title == "three",
+      "Shift 3 on: its layer")
+layers3Press(25)
+check(layers3.shift3Held == 0 && layers3.shift2Held == 1, "Shift 2 pressed last: Shift 3 off")
+layers3Press(21); layers3Press(21)
+check(layers3.shiftLayer == 0, "Shift 3 again: off")
+layers3.shift3Held = 1
+check(layers3.shiftLayer == 3, "Mapping's Shift held 3 turns the bridge's Shift 3 on")
+
 // Custom build: Shift like Caps Lock (nana): USER latches Shift, holding ◤ takes it away while held,
 // holding ◢ gives Shift 2 while held and Shift comes back on release
 var capsHold2 = Assignment(type: .shift); capsHold2.layer = 2

@@ -91,25 +91,35 @@ final class PresetStore: ObservableObject {
         write(p, as: free)
     }
 
-    /// Custom build (custom.28, nana: "never delete my presets"): the first time a version runs, before it reads or
-    /// writes any preset, the whole Presets folder is copied to Application Support/Panel Hub Custom/Preset backups/
-    /// "<version> <date>". These copies are never removed by the app.
+    /// Custom build (nana: "never delete my presets"; custom.30: one backup, kept up to date, in PANEL AI): the first
+    /// time a version runs, before it reads or writes any preset, every preset file is copied to
+    /// ~/Documents/PANEL AI/backup/Panel Hub Custom/Presets, over the older copy of the same file. Files are only
+    /// added or updated there, never removed. Nothing is written if the PANEL AI folder isn't there.
+    static var backupFolder: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/PANEL AI", isDirectory: true)
+            .appendingPathComponent("backup/Panel Hub Custom/Presets", isDirectory: true)
+    }
+
     private static func backupOnNewVersion() {
         let d = UserDefaults.standard, fm = FileManager.default
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
         guard d.string(forKey: "custom.presetsBackedUp") != version else { return }
-        guard fm.fileExists(atPath: folder.path) else { d.set(version, forKey: "custom.presetsBackedUp"); return }
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let backups = folder.deletingLastPathComponent().appendingPathComponent("Preset backups", isDirectory: true)
-        let dest = backups.appendingPathComponent("\(version) \(f.string(from: Date()))", isDirectory: true)
-        do {
-            try fm.createDirectory(at: backups, withIntermediateDirectories: true)
-            try fm.copyItem(at: folder, to: dest)
-            d.set(version, forKey: "custom.presetsBackedUp")
-        } catch {
-            NSLog("Panel Hub: could not back up the presets: %@", "\(error)")
+        let panelAI = backupFolder.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        guard fm.fileExists(atPath: panelAI.path) else { return }  // tried again at the next launch
+        guard let files = fm.enumerator(at: folder, includingPropertiesForKeys: nil) else { return }
+        var ok = true
+        for case let url as URL in files where url.pathExtension == "json" {
+            let relative = url.path.replacingOccurrences(of: folder.path + "/", with: "")
+            let dest = backupFolder.appendingPathComponent(relative)
+            do {
+                try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(contentsOf: url).write(to: dest, options: .atomic)
+            } catch {
+                ok = false
+                NSLog("Panel Hub: could not back up %@: %@", url.path, "\(error)")
+            }
         }
+        if ok { d.set(version, forKey: "custom.presetsBackedUp") }
     }
 
     /// First launch: bring over BlackTangent's profiles and settings, then add starters for apps with no preset.

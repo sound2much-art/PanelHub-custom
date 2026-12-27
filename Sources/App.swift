@@ -328,7 +328,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             elementMapper = Self.newElementMapper()
             lastElementTarget = key
         }
-        let wasShifted = [elementMapper.shiftHeld > 0, elementMapper.shift2Held > 0], wasBanks = (elementMapper.banks, elementMapper.allBanks)
+        let wasShifted = elementMapper.shiftLayer, wasBanks = (elementMapper.banks, elementMapper.allBanks)
         if let profile = store.current(key), elementMapper.handles(pe, profile: profile, mode: link.mode) {
             elementMapper.resolvePage = mapper.resolvePage
             for msg in elementMapper.handle(pe, profile: profile, mode: link.mode, controls: link.controls) { link.send(msg) }
@@ -345,7 +345,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         // Shift and banks relabel the displays
-        if [elementMapper.shiftHeld > 0, elementMapper.shift2Held > 0] != wasShifted || wasBanks != (elementMapper.banks, elementMapper.allBanks) { refreshElementDisplays() }
+        if elementMapper.shiftLayer != wasShifted || wasBanks != (elementMapper.banks, elementMapper.allBanks) { refreshElementDisplays() }
         touchMapper(pe, link.name, element: true)
     }
 
@@ -422,27 +422,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func syncMapperShift() {
         guard drivesMapperApp(), let m = mapperWindow.model else { return }
         let state = m.element ? elementMapper : mapper
-        let on = state.shiftHeld > 0, on2 = state.shift2Held > 0
+        let on = state.shiftHeld > 0, on2 = state.shift2Held > 0, on3 = state.shift3Held > 0
         if m.shift != on { m.shift = on }
         if m.shift2 != on2 { m.shift2 = on2 }  // custom build: Shift 2
+        if m.shift3 != on3 { m.shift3 = on3 }  // custom build: Shift 3
     }
 
-    /// Custom build: Mapping's Shift 2 to the bridge, like mapperShifted.
-    private func mapperShifted2(_ on: Bool) {
+    /// Custom build: Mapping's Shift 2 or Shift 3 (layer) to the bridge, like mapperShifted.
+    private func mapperShiftedLayer(_ layer: Int, _ on: Bool) {
         guard drivesMapperApp() else { return }
         if mapperWindow.model?.element == true {
-            guard (elementMapper.shift2Held > 0) != on, let link = activeLink else { return }
+            guard (elementMapper.shiftLayer == layer) != on, let link = activeLink else { return }
             let key = Profile.key(link.name, element: true)
             if key != lastElementTarget { elementMapper = Self.newElementMapper(); lastElementTarget = key }
-            elementMapper.shift2Held = on ? 1 : 0
+            elementMapper.setShiftLayer(layer, on: on)
             refreshElementDisplays()
             return
         }
-        guard (mapper.shift2Held > 0) != on else { return }
+        guard (mapper.shiftLayer == layer) != on else { return }
         if target()?.profile.app != lastTarget {
             mapper.releaseKeys(); sendKeys(); mapper = Mapper(); lastTarget = target()?.profile.app
         }
-        mapper.shift2Held = on ? 1 : 0
+        mapper.setShiftLayer(layer, on: on)
         refreshLEDs()
     }
 
@@ -480,7 +481,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.element = fromElement
         }
         let state = fromElement ? elementMapper : mapper
-        m.touched(e, bridgeShift: driven == m.app ? state.shiftHeld > 0 : nil, bridgeShift2: driven == m.app ? state.shift2Held > 0 : nil)
+        let same = driven == m.app
+        m.touched(e, bridgeShift: same ? state.shiftHeld > 0 : nil, bridgeShift2: same ? state.shift2Held > 0 : nil,
+                  bridgeShift3: same ? state.shift3Held > 0 : nil)
         // A Bank button: Mapping shows the bank it went to
         guard driven == m.app, let layout = m.profile?.layout(mode: fromElement ? activeLink?.mode : target()?.link?.mode) else { return }
         let c: Control
@@ -900,7 +903,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let fromSelf = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Bundle.main.bundleIdentifier
         mapperWindow.show(store: store, app: fromSelf ? lastFrontProfile ?? currentProfileName : currentProfileName)
         mapperWindow.model?.onShift = { [weak self] on in self?.mapperShifted(on) }
-        mapperWindow.model?.onShift2 = { [weak self] on in self?.mapperShifted2(on) }
+        mapperWindow.model?.onShift2 = { [weak self] on in self?.mapperShiftedLayer(2, on) }
+        mapperWindow.model?.onShift3 = { [weak self] on in self?.mapperShiftedLayer(3, on) }
         mapperWindow.model?.emulated = { [weak self] e in self?.emulate(e) }
         mapperWindow.model?.onEmulate = { [weak self] in  // switched off: same 20 s grace as a panel drop, so Resolve stays connected
             guard let self else { return }
