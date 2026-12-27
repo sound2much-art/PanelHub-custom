@@ -40,7 +40,12 @@ final class HubServer {
 
     func start() {
         guard listener == nil else { return }
-        let params = NWParameters.tcp
+        // Custom build (custom.34): no Nagle. With it, each small frame (a ball sends one every few ms) waited for
+        // the app to acknowledge the one before, so Resolve got them in clumps: colour wheels and the window
+        // moved in jerks while the Mouse ball (no socket) glided.
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        let params = NWParameters(tls: nil, tcp: tcp)
         params.requiredInterfaceType = .loopback
         // Needed: when the real Hub quits, Livegrade leaves its old connection half-closed (CLOSE_WAIT)
         // and the port can't be bound again until Livegrade quits. Safe because start() only runs

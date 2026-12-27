@@ -242,3 +242,7 @@ Quit Panel Hub Custom, delete `/Applications/Panel Hub Custom.app` and, if wante
 - custom.33 (nana): "Window Pan / Tilt" in a ball's menu for Resolve: left/right = Pan, up/down = Tilt of the window
   selected in Resolve (Element Kb knobs 3 and 4 on the Window page, [1, 2]; the bridge opens that page first).
   Speed by the ball's sensitivity; direction by its invert switches (untested on the panel).
+- custom.34 (nana: Window Pan / Tilt and Lift / Gamma / Gain move in jerks, the Mouse ball glides): the Hub socket
+  had Nagle on, so the paced ball frames (one every few ms) waited for Resolve's acknowledgement of the one before
+  and arrived in clumps. TCP no-delay now, and both axes of a pacer tick go in one write. Likely cause, not
+  measured on nana's Mac.

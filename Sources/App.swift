@@ -989,10 +989,12 @@ final class BallPacer: @unchecked Sendable {
     func stop() { Realtime.queue.async { [self] in reset() } }
 
     private func tick() {
+        var frames = Data()  // custom.34: both axes of a tick in one write
         for c in pacer.take(at: ProcessInfo.processInfo.systemUptime) {
             BallRecorder.log("out", "\(c.panel) \(c.encoder) \(c.amount)")
-            link?.send(Hub.frame(Hub.encoderChange, [.u32(c.panel), .u32(c.encoder), .f32(Float(c.amount))]))
+            frames.append(Hub.frame(Hub.encoderChange, [.u32(c.panel), .u32(c.encoder), .f32(Float(c.amount))]))
         }
+        if !frames.isEmpty { link?.send(frames) }
         if pacer.idle || link == nil { timer?.cancel(); timer = nil }
     }
 
