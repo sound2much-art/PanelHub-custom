@@ -91,40 +91,8 @@ final class PresetStore: ObservableObject {
         write(p, as: free)
     }
 
-    /// Custom build (nana: "never delete my presets"; custom.30: one backup, kept up to date, in PANEL AI): the first
-    /// time a version runs, before it reads or writes any preset, every preset file is copied to
-    /// ~/Documents/PANEL AI/backup/Panel Hub Custom/Presets, over the older copy of the same file. Files are only
-    /// added or updated there, never removed. Nothing is written if the PANEL AI folder isn't there.
-    static var backupFolder: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/PANEL AI", isDirectory: true)
-            .appendingPathComponent("backup/Panel Hub Custom/Presets", isDirectory: true)
-    }
-
-    private static func backupOnNewVersion() {
-        let d = UserDefaults.standard, fm = FileManager.default
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
-        guard d.string(forKey: "custom.presetsBackedUp") != version else { return }
-        let panelAI = backupFolder.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        guard fm.fileExists(atPath: panelAI.path) else { return }  // tried again at the next launch
-        guard let files = fm.enumerator(at: folder, includingPropertiesForKeys: nil) else { return }
-        var ok = true
-        for case let url as URL in files where url.pathExtension == "json" {
-            let relative = url.path.replacingOccurrences(of: folder.path + "/", with: "")
-            let dest = backupFolder.appendingPathComponent(relative)
-            do {
-                try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try Data(contentsOf: url).write(to: dest, options: .atomic)
-            } catch {
-                ok = false
-                NSLog("Panel Hub: could not back up %@: %@", url.path, "\(error)")
-            }
-        }
-        if ok { d.set(version, forKey: "custom.presetsBackedUp") }
-    }
-
     /// First launch: bring over BlackTangent's profiles and settings, then add starters for apps with no preset.
     func prepare() {
-        Self.backupOnNewVersion()  // custom build
         // Tangent Emulator (the name until 2026-12-01) kept its presets and Resolve pages here: move them once.
         let support = Self.folder.deletingLastPathComponent().deletingLastPathComponent()
         let old = support.appendingPathComponent("Tangent Emulator"), new = support.appendingPathComponent("Panel Hub")

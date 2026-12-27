@@ -236,3 +236,6 @@ Quit Panel Hub Custom, delete `/Applications/Panel Hub Custom.app` and, if wante
   One Shift layer at a time; the last pressed wins.
 - custom.31 (nana): BYPASS and DISABLE's red lights are on in the Normal layer (no Shift, Shift 2 or Shift 3 on) and
   off otherwise. Nothing else changes them (presses, modes, lights chosen in Mapping).
+- custom.32 (nana: "cancel the backups, I'll take care of backups myself"): no more automatic preset backups (custom.28
+  and custom.30's are gone). What stays: old preset files keep loading, a starter never writes over a file, and a
+  preset that can't be read is copied to "Unreadable presets" before anything else.
